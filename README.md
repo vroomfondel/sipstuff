@@ -632,11 +632,11 @@ Notes:
 <video src="https://github.com/user-attachments/assets/996c63d2-4f40-4402-9107-9d8b4b8827eb" width="100%" controls></video>
 
 
-![Call startup — TTS generation, SIP registration, silence detection, and WAV playback](Bildschirmfoto_2026-02-15_17-40-19_blurred.png)
+![Call startup — TTS generation, SIP registration, silence detection, and WAV playback](https://raw.githubusercontent.com/vroomfondel/sipstuff/main/Bildschirmfoto_2026-02-15_17-40-19_blurred.png)
 
-![Call completion — RTP stats, STT transcription, and JSON call report](Bildschirmfoto_2026-02-15_17-40-43_blurred.png)
+![Call completion — RTP stats, STT transcription, and JSON call report](https://raw.githubusercontent.com/vroomfondel/sipstuff/main/Bildschirmfoto_2026-02-15_17-40-43_blurred.png)
 
-![JSON call report detail and follow-up call](Bildschirmfoto_2026-02-15_17-41-02_blurred.png)
+![JSON call report detail and follow-up call](https://raw.githubusercontent.com/vroomfondel/sipstuff/main/Bildschirmfoto_2026-02-15_17-41-02_blurred.png)
 
 ## Library Usage
 
@@ -1053,9 +1053,9 @@ Non-standard formats (stereo, different bit depths/rates) will produce warnings 
 | `autoanswer/`       | Callee auto-answer implementation (integrated as `callee_autoanswer` CLI subcommand)                                                                                                      |
 | `realtime/`         | Callee real-time TTS implementation (integrated as `callee_realtime-tts` CLI subcommand)                                                                                                  |
 | `transcribe/`       | Callee live-transcribe implementation (integrated as `callee_live-transcribe` CLI subcommand)                                                                                             |
-| `training/`         | Voice training utilities: `record_dataset.py`, `record_gui.py` (standalone, not in CLI) — see [training README](sipstuff/training/README.md)                                              |
+| `training/`         | Voice training utilities: `record_dataset.py`, `record_gui.py` (standalone, not in CLI) — see [training README](https://github.com/vroomfondel/sipstuff/blob/main/sipstuff/training/README.md)                                              |
 
-![Audio device enumeration (sounddevice input/output devices)](Bildschirmfoto_2026-02-22_12-08-06.png)
+![Audio device enumeration (sounddevice input/output devices)](https://raw.githubusercontent.com/vroomfondel/sipstuff/main/Bildschirmfoto_2026-02-22_12-08-06.png)
 | `cli.py` | CLI entry point with six subcommands |
 | `example_config.yaml` | Sample configuration file |
 | `dist_scripts/install_pjsip.sh` | Build script for PJSIP with Python bindings (default: 2.16) |
@@ -1109,7 +1109,7 @@ Tests cover config validation (SipConfig, CallConfig, SipCallerConfig, NatConfig
 CI skips venv setup when `GITHUB_RUN_ID` is set — installs deps directly.
 
 ## License
-This project is licensed under the LGPL where applicable/possible — see [LICENSE.md](LICENSE.md). Some files/parts may use other licenses: [MIT](LICENSEMIT.md) | [GPL](LICENSEGPL.md) | [LGPL](LICENSELGPL.md). Always check per‑file headers/comments.
+This project is licensed under the LGPL where applicable/possible — see [LICENSE.md](https://github.com/vroomfondel/sipstuff/blob/main/LICENSE.md). Some files/parts may use other licenses: [MIT](https://github.com/vroomfondel/sipstuff/blob/main/LICENSEMIT.md) | [GPL](https://github.com/vroomfondel/sipstuff/blob/main/LICENSEGPL.md) | [LGPL](https://github.com/vroomfondel/sipstuff/blob/main/LICENSELGPL.md). Always check per‑file headers/comments.
 
 
 ## Authors
