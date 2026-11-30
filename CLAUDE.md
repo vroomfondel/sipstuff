@@ -24,7 +24,7 @@ make pypibuild        # hatch build --clean
 
 Activate venv manually: `source .venv/bin/activate`
 
-Run CLI: `python -m sipstuff.cli {call,tts,stt,callee_autoanswer,callee_realtime-tts,callee_live-transcribe} [args...]` or `sipstuff-cli ...` (installed entry point). The `call` subcommand supports `--interactive` mode for live console TTS during outgoing calls (requires `--piper-live-model`).
+Run CLI: `python -m sipstuff.cli {call,tts,stt,callee_autoanswer,callee_realtime-tts,callee_live-transcribe} [args...]` or `sipstuff-cli ...` (installed entry point). The `call` subcommand supports `--interactive` mode for live console TTS during outgoing calls (`--piper-live-model` optionally overrides the Piper model there). All TTS-capable subcommands take `--tts-engine {auto,phonon,piper}`, `--phonon-model`, `--phonon-voice`, `--phonon-lang`; `--tts-data-dir`, `--tts-cuda` and `--piper-*` only affect Piper.
 
 **Note:** `pjsua2` is not pip-installable — it must be built from PJSIP C source via `dist_scripts/install_pjsip.sh` (or the Dockerfile handles it). No tests directory exists yet; `pytest .` passes vacuously.
 
@@ -42,10 +42,11 @@ The SIP call lifecycle is split across four core modules (formerly a single `sip
 | `sip_account.py` | `SipAccount(pj.Account)` base class — account registration, credentials, SRTP, ICE/TURN, UDP keepalive, `build_pj_account_config()` static method. `SipCallerAccount(SipAccount)` adds incoming-call rejection/callback. `SipCalleeAccount(SipAccount)` adds factory dispatch + auto-answer. |
 | `sip_types.py` | `CallResult` dataclass, `SipCallError`, `WavInfo` |
 | `sip_callee.py` | `SipCallee(SipEndpoint)` — incoming call handling orchestration for callee subcommands |
-| `sipconfig.py` | `SipEndpointConfig` (endpoint-level: `sip`, `nat`, `pjsip`, `audio`), `SipCallerConfig(SipEndpointConfig)` (adds call-level: `call`, `tts`, `recording`, `wav_play`, `stt`, `vad`), `SipCalleeConfig(SipEndpointConfig)` (adds `auto_answer`/`answer_delay`) — all Pydantic v2. Config layering (YAML → env → overrides) via `from_config()` classmethod factory inherited from `SipEndpointConfig`. `TtsConfig.data_dir` sets the Piper voice model directory. `SttConfig.live_transcribe` enables live STT during calls. `WavPlayConfig.tts_text` triggers TTS generation inside `make_call()`. |
+| `sipconfig.py` | `SipEndpointConfig` (endpoint-level: `sip`, `nat`, `pjsip`, `audio`), `SipCallerConfig(SipEndpointConfig)` (adds call-level: `call`, `tts`, `recording`, `wav_play`, `stt`, `vad`), `SipCalleeConfig(SipEndpointConfig)` (adds `auto_answer`/`answer_delay`) — all Pydantic v2. Config layering (YAML → env → overrides) via `from_config()` classmethod factory inherited from `SipEndpointConfig`. `TtsConfig` selects the engine (`engine`: `auto` = Phonon with Piper fallback, `phonon`, `piper`) and holds Phonon (`phonon_model`, `phonon_voice`, `phonon_lang`) and Piper (`model`, `data_dir`, `use_cuda`) settings; `sample_rate` is engine-independent. `SttConfig.live_transcribe` enables live STT during calls. `WavPlayConfig.tts_text` triggers TTS generation inside `make_call()`. |
 | `vad.py` | `VADAudioBuffer` — voice activity detection buffer for live transcription |
 | `audio.py` | `resample_linear()` (numpy), `ensure_wav_16k_mono()` — audio format utilities |
-| `tts/live.py` | `PiperTTSProducer` (producer thread), `TTSMediaPort` (PJSIP consumer), `interactive_console()` (stdin→TTS loop), audio constants (`CLOCK_RATE`, `SAMPLES_PER_FRAME`, `BITS_PER_SAMPLE`, `CHANNEL_COUNT`) |
+| `tts/engines.py` | Phonon and Piper engine wrappers behind a common interface, with Phonon→Piper fallback for `engine=auto` |
+| `tts/live.py` | `LiveTTSProducer` (producer thread; `PiperTTSProducer` is a kept alias), `TTSMediaPort` (PJSIP consumer), `interactive_console()` (stdin→TTS loop), audio constants (`CLOCK_RATE`, `SAMPLES_PER_FRAME`, `BITS_PER_SAMPLE`, `CHANNEL_COUNT`) |
 | `cli.py` | Argparse CLI with subcommand handlers (`call`, `tts`, `stt`, `callee_autoanswer`, `callee_realtime-tts`, `callee_live-transcribe`) |
 
 ### PJSUA2 Callback Model
@@ -68,7 +69,7 @@ PJSUA2 callbacks (`onCallState`, `onCallMediaState`, `onFrameReceived`, etc.) ru
 ### MediaFormatAudio Initialisation
 Always use `fmt.init(pj.PJMEDIA_FORMAT_PCM, clock_rate, channel_count, frame_time_usec, bits_per_sample)` instead of setting fields manually. Manual field assignment (`fmt.clockRate = ...`) does **not** set the internal `type`/`detail_type` discriminators, causing assertion failures (`PJMEDIA_PIA_CCNT: Assertion ... fmt.type==PJMEDIA_TYPE_AUDIO`).
 
-After `make_call()`, a `CallResult` dataclass is stored as `caller.last_call_result`. `make_call()` accepts config class parameters (`CallConfig`, `WavPlayConfig`, `RecordingConfig`, `AudioDeviceConfig`, `SttConfig`, `VadConfig`) with fallback to `self.config` defaults. When `WavPlayConfig.tts_text` is set, TTS generation and temp-file cleanup happen inside `make_call()` automatically. For interactive live TTS, pass `tts_producer: PiperTTSProducer` and optionally `initial_tts_text: str` — `make_call()` creates and wires a `TTSMediaPort`, speaks the initial text after media is ready, then takes the "no WAV — wait for disconnect" path.
+After `make_call()`, a `CallResult` dataclass is stored as `caller.last_call_result`. `make_call()` accepts config class parameters (`CallConfig`, `WavPlayConfig`, `RecordingConfig`, `AudioDeviceConfig`, `SttConfig`, `VadConfig`) with fallback to `self.config` defaults. When `WavPlayConfig.tts_text` is set, TTS generation and temp-file cleanup happen inside `make_call()` automatically. For interactive live TTS, pass `tts_producer: LiveTTSProducer` and optionally `initial_tts_text: str` — `make_call()` creates and wires a `TTSMediaPort`, speaks the initial text after media is ready, then takes the "no WAV — wait for disconnect" path.
 
 ### Orphan Pattern for PJSIP Cleanup
 `stop_wav()`, `stop_recording()`, `stop_audio_stream()`, `stop_transcription()`, and `stop_tts_port()` move media objects to an `_orphan_store` list instead of destroying immediately. Objects are only freed in `SipCaller.stop()` after the endpoint shuts down, avoiding "Remove port failed" warnings.
@@ -76,7 +77,7 @@ After `make_call()`, a `CallResult` dataclass is stored as `caller.last_call_res
 ### Config Layering (`sipconfig.py`)
 `SipEndpointConfig.from_config()` (inherited by `SipCallerConfig` and `SipCalleeConfig`) merges three sources (later wins):
 1. YAML file (`ruamel.yaml`)
-2. `SIP_*` environment variables (full map in `SipEndpointConfig.from_config()`: `SIP_SERVER`, `SIP_PORT`, `SIP_USER`, `SIP_PASSWORD`, `SIP_TRANSPORT`, `SIP_SRTP`, `SIP_TIMEOUT`, `SIP_TTS_MODEL`, `SIP_STUN_SERVERS`, etc.)
+2. `SIP_*` environment variables (full map in `SipEndpointConfig.from_config()`: `SIP_SERVER`, `SIP_PORT`, `SIP_USER`, `SIP_PASSWORD`, `SIP_TRANSPORT`, `SIP_SRTP`, `SIP_TIMEOUT`, `SIP_TTS_ENGINE`, `SIP_TTS_PHONON_MODEL`, `SIP_TTS_PHONON_VOICE`, `SIP_TTS_PHONON_LANG`, `SIP_TTS_MODEL` (Piper), `SIP_STUN_SERVERS`, etc.)
 3. Python `overrides` dict
 
 `SipEndpointConfig` holds endpoint-level infrastructure fields (`sip`, `nat`, `pjsip`, `audio`). `SipCallerConfig(SipEndpointConfig)` adds the 6 call-level defaults (`call`, `tts`, `recording`, `wav_play`, `stt`, `vad`) used only in `SipCaller.make_call()`. `SipCalleeConfig(SipEndpointConfig)` adds callee-specific fields (`auto_answer`, `answer_delay`). Pydantic v2 `extra="ignore"` (default) ensures that call-level env/override keys are silently dropped when constructing a plain `SipEndpointConfig`.
@@ -91,10 +92,10 @@ Two environment variables control PJSIP log output (also settable via `SipCaller
 - `PJSIP_CONSOLE_LEVEL` (default 4): native PJSIP stdout output; set to 0 to suppress
 
 ### TTS via Python API (`tts/tts.py`)
-Piper TTS (≥1.4.0) is called directly via the Python API (`PiperVoice.synthesize_wav()` / `PiperVoice.synthesize()`). No separate venv or subprocess needed. Optional resampling via soundfile/numpy to 8000/16000 Hz for SIP.
+Default engine is Phonon (`ptts` ≥0.8, Rust extension, 24 kHz, no PyTorch), default model `hf://gradium/phonon-40m-de`, voice `Anton`, lang `de`. That model is gated on Hugging Face (`HF_TOKEN` / `hf auth login`) and CC BY-NC 4.0; `hf://gradium/phonon-31m-en` (voice `Edwin`, lang `en`) is ungated and Apache 2.0. Phonon models live in the Hugging Face cache (`HF_HOME`), not the Piper data dir; voices missing from the checkpoint come from the `gradium/phonon-voices` catalog. With `engine=auto`, Piper (≥1.8.0, `PiperVoice.synthesize_wav()` / `PiperVoice.synthesize()`) is the fallback when Phonon is missing, fails to load or raises; `engine=phonon` / `engine=piper` use one engine only. `generate_wav()` / `synthesize_audio()` accept `tts_config=TtsConfig(...)`. Optional resampling via soundfile/numpy to 8000/16000 Hz for SIP. The CLI behaviour change: setups that set only a Piper model must now pass `--tts-engine piper` / `SIP_TTS_ENGINE=piper`.
 
 ### Optional Dependencies
-`pjsua2` and `faster_whisper` are imported with `try/except ImportError`, setting availability flags (`PJSUA2_AVAILABLE`). Errors raised only when the feature is actually used. PJSUA2 classes use conditional base classes: `pj.Call if PJSUA2_AVAILABLE else object`. Similarly, `sounddevice` has a `SOUNDDEVICE_AVAILABLE` flag in `sip_media.py`.
+`pjsua2`, `faster_whisper`, `ptts` (Phonon) and `piper` are imported with `try/except ImportError`, setting availability flags (`PJSUA2_AVAILABLE`). Errors raised only when the feature is actually used. PJSUA2 classes use conditional base classes: `pj.Call if PJSUA2_AVAILABLE else object`. Similarly, `sounddevice` has a `SOUNDDEVICE_AVAILABLE` flag in `sip_media.py`.
 
 ### Public API (`sipstuff/__init__.py`)
 `make_sip_call`, `SipAccount`, `SipCaller`, `SipCallerCall`, `SipEndpoint`, `SipCallError`, `SipCallerConfig`, `generate_wav`, `TtsError`, `transcribe_wav`, `SttError`, `configure_logging`
@@ -105,7 +106,7 @@ Piper TTS (≥1.4.0) is called directly via the Python API (`PiperVoice.synthesi
 ## Dockerfile (Two-Stage Build)
 
 1. **`pjsip-builder`** (`python:3.14-slim-trixie`): builds PJSIP from source, copies `.so` libs + Python SWIG bindings
-2. **Main image** (`python:3.14-slim-trixie`): copies PJSIP artifacts, installs sipstuff (including `piper-tts` via pip). Runs as non-root `pythonuser` (UID 1200). Locale `de_DE.UTF-8`, tz `Europe/Berlin`. Entrypoint: `tini`.
+2. **Main image** (`python:3.14-slim-trixie`): copies PJSIP artifacts, installs sipstuff (including `ptts` and `piper-tts` via pip). Runs as non-root `pythonuser` (UID 1200). Locale `de_DE.UTF-8`, tz `Europe/Berlin`. Entrypoint: `tini`.
 
 Optional build args:
 - `INSTALL_CUDA=true`: installs NVIDIA CUDA runtime libs for faster-whisper GPU inference

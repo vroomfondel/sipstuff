@@ -1,6 +1,6 @@
-PyYAML>=6.0.3
-loguru>=0.7.3
-pydantic>=2.14.2
+PyYAML>=6.0.4
+loguru>=0.8.0
+pydantic>=2.14.4
 tabulate>=0.10.0
 ruamel-yaml
 soundfile
@@ -11,6 +11,7 @@ sounddevice
 # pjsua2 — must be built from PJSIP C source, see dist_scripts/install_pjsip.sh or copy_pjsua2_from_docker.sh
 # pjsua2
 
+ptts>=0.8
 piper-tts>=1.8.0
 
 # Optional CUDA runtime libs for piper-tts (x86_64 only)

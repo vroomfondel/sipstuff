@@ -20,8 +20,14 @@ call:
   repeat: 1                    # number of times to play the WAV
 
 tts:
-  model: "de_DE-thorsten-high" # piper voice model (auto-downloaded on first use)
-  sample_rate: 0               # resample TTS output (0 = keep native, 8000/16000 for SIP)
+  engine: "auto"                              # auto = Phonon with Piper fallback, phonon = Phonon only, piper = Piper only
+  phonon_model: "hf://gradium/phonon-40m-de"  # gated on Hugging Face (HF_TOKEN), weights CC BY-NC 4.0
+  phonon_voice: "Anton"
+  phonon_lang: "de"                           # e.g. phonon_model: hf://gradium/phonon-31m-en, voice Edwin, lang en (ungated)
+  model: "de_DE-thorsten-high"                # Piper voice model (fallback / engine: piper)
+  sample_rate: 0                              # resample TTS output (0 = keep native, 8000/16000 for SIP)
+  # data_dir: "/data/piper"                   # Piper voice directory (Piper only)
+  # use_cuda: false                           # Piper only
 
 # NAT traversal (optional — omit entirely for direct-routable / LAN deployments)
 # nat:

@@ -1,5 +1,9 @@
 import pytest
 
+from tests._tts_import import ensure_tts_importable
+
+ensure_tts_importable()
+
 # @pytest.fixture()
 # def gapp():  # type: ignore
 #     def efun() -> Response:

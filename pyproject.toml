@@ -19,7 +19,7 @@ readme = "README.md"
 requires-python = ">=3.14"
 license-files = ["LICENSE.md"]
 
-keywords = ["sip", "voip", "pjsip", "pjsua2", "telephony", "tts", "stt", "piper", "whisper"]
+keywords = ["sip", "voip", "pjsip", "pjsua2", "telephony", "tts", "stt", "piper", "phonon", "whisper"]
 
 # https://pypi.org/classifiers/
 classifiers = [
@@ -40,15 +40,16 @@ classifiers = [
 # cannot be installed via pip. It must be compiled from PJSIP C source — see
 # dist_scripts/install_pjsip.sh or the Dockerfile (pjsip-builder stage).
 dependencies = [
-    'PyYAML>=6.0.3',
+    'PyYAML>=6.0.4',
     'ruamel-yaml',
-    'loguru>=0.7.3',
-    'pydantic>=2.14.2',
+    'loguru>=0.8.0',
+    'pydantic>=2.14.4',
     'tabulate>=0.10.0',
     'soundfile',
     'sounddevice',
     'numpy',
     'faster-whisper',
+    'ptts>=0.8',
     'piper-tts>=1.8.0'
 ]
 

@@ -20,7 +20,7 @@ Quick links:
 ## Why this is useful
 
 - **Headless SIP calling** — place automated phone calls from scripts, monitoring systems, alerting pipelines, or CI/CD without a sound card or GUI.
-- **TTS + STT in one image** — synthesize speech via [piper TTS](https://github.com/rhasspy/piper) (with optional CUDA acceleration) and transcribe recordings via [faster-whisper](https://github.com/SYSTRAN/faster-whisper), all in a single container.
+- **TTS + STT in one image** — synthesize speech via [Phonon TTS](https://github.com/gradium-ai/xn-ptts) (default; [Piper](https://github.com/rhasspy/piper) as fallback, with optional CUDA acceleration) and transcribe recordings via [faster-whisper](https://github.com/SYSTRAN/faster-whisper), all in a single container.
 - **Incoming call handling** — auto-answer, WAV playback, real-time TTS, and live transcription for callee scenarios.
 - **NAT traversal** — STUN, ICE, TURN relay, UDP keepalive, and static public address support for complex network environments.
 - **Encryption** — UDP, TCP, and TLS transports with optional SRTP media encryption.
@@ -44,6 +44,8 @@ docker pull xomoxcc/sipstuff:latest
 
 # Place a TTS call (no WAV file needed)
 docker run --network=host --rm \
+    -e HF_TOKEN \
+    -v ~/.cache/huggingface:/home/pythonuser/.cache/huggingface \
     xomoxcc/sipstuff:latest \
     python3 -m sipstuff.cli call \
     --server pbx.example.com --user 1000 --password changeme \
@@ -106,9 +108,25 @@ docker run --network=host --rm \
     --pre-delay 3.0 --post-delay 1.0 --repeat 3 -v
 ```
 
-### TTS with persistent voice models
+### TTS engines and persistent voice models
 
-Avoid re-downloading piper voice models on every `--rm` run:
+> **Behaviour change:** the default TTS engine is now Phonon (German model `hf://gradium/phonon-40m-de`, voice `Anton`), with Piper only as fallback. Setups that only set a Piper model must add `--tts-engine piper` / `-e SIP_TTS_ENGINE=piper`. `phonon-40m-de` is gated on Hugging Face (accept the terms on the model page, pass `-e HF_TOKEN`) and licensed CC BY-NC 4.0 (non-commercial); without access, `auto` falls back to Piper with a warning. `hf://gradium/phonon-31m-en` (`--phonon-voice Edwin --phonon-lang en`) is ungated (Apache 2.0).
+
+Phonon models are cached in the Hugging Face cache; mount it to avoid re-downloads on every `--rm` run:
+
+```bash
+docker run --network=host --rm \
+    -e HF_TOKEN \
+    -v ~/.cache/huggingface:/home/pythonuser/.cache/huggingface \
+    xomoxcc/sipstuff:latest \
+    python3 -m sipstuff.cli call \
+    --server pbx.example.com --user 1000 --password changeme \
+    --dest +491234567890 \
+    --text "Server nicht erreichbar!" \
+    --tts-sample-rate 8000 -v
+```
+
+Piper only, with persistent Piper voice models:
 
 ```bash
 docker run --network=host --rm \
@@ -118,7 +136,7 @@ docker run --network=host --rm \
     --server pbx.example.com --user 1000 --password changeme \
     --dest +491234567890 \
     --text "Server nicht erreichbar!" \
-    --tts-data-dir /data/piper --tts-sample-rate 8000 -v
+    --tts-engine piper --tts-data-dir /data/piper --tts-sample-rate 8000 -v
 ```
 
 ### Connection via environment variables
@@ -198,8 +216,14 @@ Key environment variables:
 | `SIP_RTP_PORT` | RTP start port (default: 4000, `0` = OS-assigned) |
 | `SIP_RTP_PORT_RANGE` | RTP port window width (default: 200) |
 | `SIP_RTP_RANDOMIZE_PORT` | Random start offset inside the RTP window (default: `true`) |
-| `SIP_TTS_CUDA` | Use CUDA GPU acceleration for Piper TTS |
-| `SIP_TTS_DATA_DIR` | Directory for piper voice models |
+| `SIP_TTS_ENGINE` | TTS engine: `auto` (Phonon, Piper fallback; default), `phonon`, or `piper` |
+| `SIP_TTS_PHONON_MODEL` | Phonon model (default: `hf://gradium/phonon-40m-de`) |
+| `SIP_TTS_PHONON_VOICE` | Phonon voice (default: `Anton`) |
+| `SIP_TTS_PHONON_LANG` | Phonon text-normalisation language (default: `de`) |
+| `HF_TOKEN` | Hugging Face token (only needed to download the gated German Phonon model) |
+| `HF_HUB_OFFLINE` | Set to `1` to load Phonon models from a mounted Hugging Face cache only (no token, no network at runtime) |
+| `SIP_TTS_CUDA` | Use CUDA GPU acceleration (Piper only) |
+| `SIP_TTS_DATA_DIR` | Directory for Piper voice models (Piper only) |
 | `SIP_STT_BACKEND` | STT backend: `faster-whisper` or `openvino` |
 | `SIP_STT_MODEL` | Whisper model size |
 | `SIP_STT_LANGUAGE` | Language code for STT |
@@ -221,7 +245,7 @@ See the [full README](https://github.com/vroomfondel/sipstuff#environment-variab
 ## Dockerfile (Two-Stage Build)
 
 1. **`pjsip-builder`** (`python:3.14-slim-trixie`): builds PJSIP from source, copies `.so` libs + Python SWIG bindings
-2. **Main image** (`python:3.14-slim-trixie`): copies PJSIP artifacts, installs sipstuff (including `piper-tts` via pip). Runs as non-root `pythonuser` (UID 1200). Locale `de_DE.UTF-8`, tz `Europe/Berlin`. Entrypoint: `tini`.
+2. **Main image** (`python:3.14-slim-trixie`): copies PJSIP artifacts, installs sipstuff (including `ptts` and `piper-tts` via pip). Runs as non-root `pythonuser` (UID 1200). Locale `de_DE.UTF-8`, tz `Europe/Berlin`. Entrypoint: `tini`.
 
 Optional build args:
 - `INSTALL_CUDA=true`: installs NVIDIA CUDA runtime libs for faster-whisper GPU inference

@@ -658,10 +658,8 @@ class AudioPlayer:
 
             tmp_path = _generate_wav(
                 text=segment.tts_text,
-                model=tts_cfg.model,
                 sample_rate=tts_cfg.sample_rate or 16000,
-                data_dir=tts_cfg.data_dir,
-                use_cuda=tts_cfg.use_cuda,
+                tts_config=tts_cfg,
             )
             self._tts_temp_paths.append(str(tmp_path))
             return str(tmp_path)

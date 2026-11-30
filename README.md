@@ -21,7 +21,7 @@ SIP telephony automation toolkit — place phone calls and play WAV files or TTS
 
 ## Overview
 
-Registers with a SIP/PBX server, dials a destination, plays a WAV file (or synthesizes text via [piper TTS](https://github.com/rhasspy/piper)) on answer, and hangs up. Designed for headless/container operation (uses a null audio device, no sound card required). Supports UDP, TCP, and TLS transports with optional SRTP media encryption. Can also act as a callee — auto-answering incoming calls with WAV playback, real-time TTS, or live transcription.
+Registers with a SIP/PBX server, dials a destination, plays a WAV file (or synthesizes text via [Phonon TTS](https://github.com/gradium-ai/xn-ptts), with [Piper](https://github.com/rhasspy/piper) as fallback) on answer, and hangs up. Designed for headless/container operation (uses a null audio device, no sound card required). Supports UDP, TCP, and TLS transports with optional SRTP media encryption. Can also act as a callee — auto-answering incoming calls with WAV playback, real-time TTS, or live transcription.
 
 ## Prerequisites
 
@@ -46,7 +46,22 @@ Optional extras (installable via `pip install sipstuff[extra]`):
 - **`openvino`** — Intel OpenVINO backend for STT (`optimum-intel[openvino]`)
 - **`training`** — Voice training utilities (`pynput`, `PySide6`)
 
-For TTS support: `piper-tts` (≥1.4.0) is included as a dependency and works directly with Python 3.14.
+For TTS support: `ptts` (≥0.8, Phonon, default engine, no PyTorch) and `piper-tts` (Piper, fallback engine) are included as dependencies and work directly with Python 3.14.
+
+> **Behaviour change — new default TTS engine.** TTS now uses [Phonon](https://github.com/gradium-ai/xn-ptts) (`ptts`, by Gradium) by default, with German model `hf://gradium/phonon-40m-de` and voice `Anton`. [Piper](https://github.com/rhasspy/piper) is only used as a fallback (`--tts-engine auto`) or when selected explicitly. Existing setups that only set a Piper model (e.g. an English one) must now set `--tts-engine piper` / `SIP_TTS_ENGINE=piper`, or configure the Phonon model/voice/language.
+>
+> `phonon-40m-de` is a **gated** Hugging Face model: accept its terms on the model page, then provide `HF_TOKEN` (or run `hf auth login`). Its weights are licensed **CC BY-NC 4.0 (non-commercial)**. Without access, `auto` falls back to Piper with a warning. The English model `hf://gradium/phonon-31m-en` (voice e.g. `Edwin`, `--phonon-lang en`) is ungated and Apache 2.0.
+
+Phonon models are cached in the Hugging Face cache (`~/.cache/huggingface`, or `HF_HOME`), not in the Piper data directory; in containers mount that directory to avoid re-downloads. The token is only needed for the download; see [Running Phonon offline](#running-phonon-offline-no-token-at-runtime). Voices that are not shipped with the checkpoint are fetched from the voice catalog `gradium/phonon-voices` on first use. `--tts-data-dir`, `--tts-cuda` and `--piper-model` / `--model` only affect Piper.
+
+TTS engine selection (available on `tts`, `call`, `callee_autoanswer`, `callee_realtime-tts`, `callee_live-transcribe`):
+
+| Flag | Env | Description |
+|------|-----|-------------|
+| `--tts-engine {auto,phonon,piper}` | `SIP_TTS_ENGINE` | `auto` = Phonon with Piper fallback (default), `phonon` = Phonon only (errors out), `piper` = Piper only |
+| `--phonon-model` | `SIP_TTS_PHONON_MODEL` | Phonon model (default: `hf://gradium/phonon-40m-de`) |
+| `--phonon-voice` | `SIP_TTS_PHONON_VOICE` | Phonon voice (default: `Anton`) |
+| `--phonon-lang` | `SIP_TTS_PHONON_LANG` | Text-normalisation language (default: `de`) |
 
 For STT support: `pip install faster-whisper` (optional, only needed for transcription). Whisper models are auto-downloaded on first use (~1.5 GB for the `medium` model).
 
@@ -66,17 +81,22 @@ python -m sipstuff.cli <subcommand> [args...]
 
 ### `tts` — Text-to-Speech
 
-Generate a WAV file from text using piper TTS (no SIP server needed). When `--play-audio` is used without `-o`, audio is synthesized entirely in memory (no temp file).
+Generate a WAV file from text using Phonon TTS, with Piper as fallback (no SIP server needed). When `--play-audio` is used without `-o`, audio is synthesized entirely in memory (no temp file).
 
 ```bash
 # Basic German TTS
 python -m sipstuff.cli tts "Hallo Welt" -o hello.wav
 
-# English voice, resampled to 8 kHz for narrowband SIP
+# English Phonon model (ungated), resampled to 8 kHz for narrowband SIP
 python -m sipstuff.cli tts "Hello World" -o hello.wav \
-    --model en_US-lessac-high --sample-rate 8000
+    --tts-engine phonon --phonon-model hf://gradium/phonon-31m-en \
+    --phonon-voice Edwin --phonon-lang en --sample-rate 8000
 
-# Custom model directory
+# Piper only, English voice
+python -m sipstuff.cli tts "Hello World" -o hello.wav \
+    --tts-engine piper --model en_US-lessac-high
+
+# Custom Piper model directory (Piper only)
 python -m sipstuff.cli tts "Achtung!" -o alert.wav --tts-data-dir /opt/piper-voices
 
 # Generate and play back on speakers
@@ -86,21 +106,25 @@ python -m sipstuff.cli tts "Test" -o test.wav --play-audio
 python -m sipstuff.cli tts "Nur zum Anhören" --play-audio
 
 # Interactive REPL — type text and hear it spoken in real-time
-python -m sipstuff.cli tts --interactive --model de_DE-thorsten-high
+python -m sipstuff.cli tts --interactive
 
-# CUDA-accelerated TTS
-python -m sipstuff.cli tts "Schnell!" -o fast.wav --tts-cuda
+# CUDA-accelerated Piper TTS
+python -m sipstuff.cli tts "Schnell!" -o fast.wav --tts-engine piper --tts-cuda
 ```
 
 | Flag | Description |
 |------|-------------|
 | `text` (positional) | Text to synthesize |
 | `--output`, `-o` | Output WAV file path (optional when `--play-audio` or `--interactive` is used) |
-| `--model`, `-m` | Piper voice model (default: `de_DE-thorsten-high`) |
+| `--tts-engine` | `auto` (Phonon, Piper fallback; default), `phonon`, or `piper` (env default: `SIP_TTS_ENGINE`) |
+| `--phonon-model` | Phonon model (default: `hf://gradium/phonon-40m-de`; env `SIP_TTS_PHONON_MODEL`) |
+| `--phonon-voice` | Phonon voice (default: `Anton`; env `SIP_TTS_PHONON_VOICE`) |
+| `--phonon-lang` | Phonon text-normalisation language (default: `de`; env `SIP_TTS_PHONON_LANG`) |
+| `--model`, `-m` | Piper voice model, used by `--tts-engine piper` and as fallback (default: `de_DE-thorsten-high`) |
 | `--sample-rate` | Resample to this rate in Hz (0 = native) |
-| `--tts-data-dir` | Directory for piper voice models (default: `~/.local/share/piper-voices`) |
+| `--tts-data-dir` | Directory for Piper voice models (Piper only; default: `~/.local/share/piper-voices`) |
 | `--interactive`, `-i` | Interactive REPL: type text and hear it spoken in real-time via speakers (requires sounddevice) |
-| `--tts-cuda` | Use CUDA GPU acceleration for Piper TTS |
+| `--tts-cuda` | Use CUDA GPU acceleration (Piper only) |
 | `--play-audio` | Play generated audio on speakers via sounddevice |
 | `--audio-device` | Sounddevice output device index or name substring |
 | `--verbose`, `-v` | Debug logging |
@@ -174,7 +198,7 @@ python -m sipstuff.cli call \
     --server pbx.local --user 1000 --password secret \
     --dest +491234567890 \
     --text "Achtung! Wasserstand kritisch!" \
-    --piper-model de_DE-thorsten-high --tts-sample-rate 8000
+    --tts-sample-rate 8000
 
 # Wait for callee to finish speaking before playback
 python -m sipstuff.cli call \
@@ -196,11 +220,11 @@ python -m sipstuff.cli call \
     --record /tmp/rx.wav --record-tx /tmp/tx.wav \
     --mix-mode stereo --mix-output /tmp/mixed.wav
 
-# TTS with a custom model directory
+# TTS with Piper only and a custom model directory
 python -m sipstuff.cli call \
     --config sip_config.yaml --dest +491234567890 \
     --text "Server offline!" \
-    --tts-data-dir /opt/piper-voices
+    --tts-engine piper --tts-data-dir /opt/piper-voices
 
 # Calling a SIP URI directly (instead of a phone number)
 python -m sipstuff.cli call \
@@ -233,7 +257,6 @@ python -m sipstuff.cli call \
     --server 192.168.1.100 --user 1001 --password secret \
     --dest +491234567890 \
     --interactive \
-    --piper-live-model de_DE-thorsten-high \
     --text "Hallo, hier spricht die Maschine." \
     --play-audio --play-tx --real-capture -v
 
@@ -278,18 +301,22 @@ When `--transcribe` is used with `--record`, a JSON call report is written next 
 | Flag            | Description                                                                                                                                                         |
 |-----------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `--wav`, `-w`   | Path to WAV file to play (mutually exclusive with `--interactive`)                                                                                                  |
-| `--interactive` | Interactive live TTS mode: type text in the console that gets spoken via Piper TTS during the call (mutually exclusive with `--wav`, requires `--piper-live-model`) |
+| `--interactive` | Interactive live TTS mode: type text in the console that gets spoken via live TTS during the call (mutually exclusive with `--wav`) |
 
 **TTS:**
 
-| Flag                 | Description                                                               |
-|----------------------|---------------------------------------------------------------------------|
-| `--text`             | Text to synthesize via piper TTS, or initial greeting in interactive mode |
-| `--piper-model`      | Piper voice model for pre-generated TTS (default: `de_DE-thorsten-high`)  |
-| `--piper-live-model` | Piper voice model for live TTS in interactive mode                        |
-| `--tts-sample-rate`  | Resample TTS output to this rate in Hz (default: native/22050)            |
-| `--tts-data-dir`     | Directory for piper voice models (default: `~/.local/share/piper-voices`) |
-| `--tts-cuda`         | Use CUDA GPU acceleration for Piper TTS                                   |
+| Flag                 | Description                                                                                      |
+|----------------------|--------------------------------------------------------------------------------------------------|
+| `--text`             | Text to synthesize via TTS, or initial greeting in interactive mode                              |
+| `--tts-engine`       | `auto` (Phonon, Piper fallback; default), `phonon`, or `piper`                                   |
+| `--phonon-model`     | Phonon model (default: `hf://gradium/phonon-40m-de`)                                             |
+| `--phonon-voice`     | Phonon voice (default: `Anton`)                                                                  |
+| `--phonon-lang`      | Phonon text-normalisation language (default: `de`)                                               |
+| `--piper-model`      | Piper voice model for pre-generated TTS, fallback / `--tts-engine piper` (default: `de_DE-thorsten-high`) |
+| `--piper-live-model` | Piper voice model for live TTS in interactive mode (overrides `--piper-model` there)             |
+| `--tts-sample-rate`  | Resample TTS output to this rate in Hz (default: native)                                         |
+| `--tts-data-dir`     | Directory for Piper voice models (Piper only; default: `~/.local/share/piper-voices`)            |
+| `--tts-cuda`         | Use CUDA GPU acceleration (Piper only)                                                           |
 
 **Playback timing:**
 
@@ -391,35 +418,43 @@ python -m sipstuff.cli callee_autoanswer \
 | `--mode`                 | Playback mode: `none`, `wav`, or `tts` (default: `none`) |
 | `--wav-file`             | WAV file to play (requires `--mode wav`)                 |
 | `--tts-text`             | Text for TTS (requires `--mode tts`)                     |
-| `--piper-model`          | Piper voice model (default: `de_DE-thorsten-high`)       |
-| `--tts-data-dir`         | Piper data directory                                     |
+| `--tts-engine`           | `auto` (default), `phonon`, or `piper`                   |
+| `--phonon-model`         | Phonon model (default: `hf://gradium/phonon-40m-de`)     |
+| `--phonon-voice`         | Phonon voice (default: `Anton`)                          |
+| `--phonon-lang`          | Phonon text-normalisation language (default: `de`)       |
+| `--piper-model`          | Piper voice model, fallback / Piper-only (default: `de_DE-thorsten-high`) |
+| `--tts-data-dir`         | Piper data directory (Piper only)                        |
 | `--start-wav`            | WAV file to play at call start                           |
 | `--end-wav`              | WAV file to play before hangup                           |
 | `--pause-before-start`   | Pause before start WAV (default: 0.0 s)                  |
 | `--pause-before-content` | Pause before content WAV/TTS (default: 0.0 s)            |
 | `--pause-before-end`     | Pause before end WAV (default: 0.0 s)                    |
 | `--answer-delay`         | Seconds before answering (default: 1.0)                  |
-| `--tts-cuda`             | Use CUDA GPU acceleration for Piper TTS                  |
+| `--tts-cuda`             | Use CUDA GPU acceleration (Piper only)                   |
 | `--no-auto-answer`       | Do not auto-answer calls                                 |
 
 Shared flags: `--config`, `--server`, `--port`, `--user`, `--password`, `--transport`, `--srtp`, `--tls-verify`, `--rtp-port`, `--rtp-port-range`, `--no-rtp-randomize`, `--local-port`, NAT traversal group, `--verbose`, `--pjsip-log-level`
 
 ### `callee_realtime-tts` — Incoming Call with Live TTS
 
-Answer incoming calls and speak text in real-time via Piper TTS:
+Answer incoming calls and speak text in real-time via TTS (Phonon, Piper fallback):
 
 ```bash
 # Answer and speak a greeting
 python -m sipstuff.cli callee_realtime-tts \
     --server pbx.local --user 1001 --password secret \
-    --tts-text "Willkommen, wie kann ich Ihnen helfen?" \
-    --piper-live-model de_DE-thorsten-high
+    --tts-text "Willkommen, wie kann ich Ihnen helfen?"
 
 # Interactive mode — type text during the call
 python -m sipstuff.cli callee_realtime-tts \
     --server pbx.local --user 1001 --password secret \
-    --interactive \
-    --piper-live-model de_DE-thorsten-high
+    --interactive
+
+# English Phonon voice
+python -m sipstuff.cli callee_realtime-tts \
+    --server pbx.local --user 1001 --password secret \
+    --interactive --phonon-model hf://gradium/phonon-31m-en \
+    --phonon-voice Edwin --phonon-lang en
 ```
 
 **TTS & playback:**
@@ -428,8 +463,13 @@ python -m sipstuff.cli callee_realtime-tts \
 |----------------------|------------------------------------------------------------------|
 | `--tts-text`         | Initial TTS text spoken on answer                                |
 | `--interactive`      | Interactive mode: type text in the console that gets spoken live |
-| `--piper-live-model` | Piper voice model (default: `de_DE-thorsten-high`)               |
-| `--tts-cuda`         | Use CUDA GPU acceleration for Piper TTS                          |
+| `--tts-engine`       | `auto` (Phonon, Piper fallback; default), `phonon`, or `piper`   |
+| `--phonon-model`     | Phonon model (default: `hf://gradium/phonon-40m-de`)             |
+| `--phonon-voice`     | Phonon voice (default: `Anton`)                                  |
+| `--phonon-lang`      | Phonon text-normalisation language (default: `de`)               |
+| `--piper-live-model` | Piper voice model, fallback / Piper-only (default: `de_DE-thorsten-high`) |
+| `--tts-data-dir`     | Directory for Piper voice models (Piper only)                    |
+| `--tts-cuda`         | Use CUDA GPU acceleration (Piper only)                           |
 | `--wav-file`         | WAV file to play at call start                                   |
 | `--play-delay`       | Seconds to wait before playback (default: 0.0)                   |
 | `--answer-delay`     | Seconds before answering (default: 1.0)                          |
@@ -516,9 +556,13 @@ python -m sipstuff.cli callee_live-transcribe \
 | `--no-wav`                | Do not save WAV recordings                                              |
 | `--transcribe`            | Full transcription of RX recording after call ends (writes JSON report) |
 | `--wav-file`              | WAV file to play at call start                                          |
-| `--tts-text`              | Text for Piper TTS playback at call start                               |
-| `--piper-model`           | Piper voice model (default: `de_DE-thorsten-high`)                      |
-| `--tts-data-dir`          | Piper data directory                                                    |
+| `--tts-text`              | Text for TTS playback at call start                                     |
+| `--tts-engine`            | `auto` (Phonon, Piper fallback; default), `phonon`, or `piper`          |
+| `--phonon-model`          | Phonon model (default: `hf://gradium/phonon-40m-de`)                    |
+| `--phonon-voice`          | Phonon voice (default: `Anton`)                                         |
+| `--phonon-lang`           | Phonon text-normalisation language (default: `de`)                      |
+| `--piper-model`           | Piper voice model, fallback / Piper-only (default: `de_DE-thorsten-high`) |
+| `--tts-data-dir`          | Piper data directory (Piper only)                                       |
 | `--play-delay`            | Seconds to wait before playback (default: 0.0)                          |
 | `--audio-socket`          | Unix socket for live audio streaming (PCM 16 kHz, S16_LE, mono)         |
 | `--play-audio`            | Play remote audio on local speakers via sounddevice                     |
@@ -549,10 +593,12 @@ podman run --network=host -it --rm --userns=keep-id:uid=1200,gid=1201 \
     --repeat 3 -v
 ```
 
-TTS call from a container (no WAV file needed on the host):
+TTS call from a container (no WAV file needed on the host; `HF_TOKEN` is needed for the gated German Phonon model, the Hugging Face cache is mounted to avoid re-downloads):
 
 ```bash
 podman run --network=host -it --rm --userns=keep-id:uid=1200,gid=1201 \
+    -e HF_TOKEN \
+    -v ~/.cache/huggingface:/home/pythonuser/.cache/huggingface \
     xomoxcc/sipstuff:latest \
     python3 -m sipstuff.cli \
     call --server pbx.example.com \
@@ -567,7 +613,7 @@ podman run --network=host -it --rm --userns=keep-id:uid=1200,gid=1201 \
     --repeat 3 -v
 ```
 
-TTS with persistent voice models (avoids re-downloading on every `--rm` run):
+TTS with Piper only and persistent Piper voice models (avoids re-downloading on every `--rm` run):
 
 ```bash
 podman run --network=host -it --rm --userns=keep-id:uid=1200,gid=1201 \
@@ -580,7 +626,7 @@ podman run --network=host -it --rm --userns=keep-id:uid=1200,gid=1201 \
     --password changeme \
     --dest +491234567890 \
     --text "Achtung! Wasserstand kritisch!" \
-    --tts-data-dir /data/piper \
+    --tts-engine piper --tts-data-dir /data/piper \
     --tts-sample-rate 8000 \
     --pre-delay 3.0 -v
 ```
@@ -595,6 +641,8 @@ podman run --network=host -it --rm --userns=keep-id:uid=1200,gid=1201 \
     -e SIP_PASSWORD=changeme \
     -e SIP_TRANSPORT=tls \
     -e SIP_SRTP=mandatory \
+    -e HF_TOKEN \
+    -v ~/.cache/huggingface:/home/pythonuser/.cache/huggingface \
     xomoxcc/sipstuff:latest \
     python3 -m sipstuff.cli \
     call --dest +491234567890 \
@@ -609,6 +657,8 @@ podman run --network=host -it --rm --userns=keep-id:uid=1200,gid=1201 \
     -e SIP_SERVER=pbx.example.com \
     -e SIP_USER=1001 \
     -e SIP_PASSWORD=changeme \
+    -e HF_TOKEN \
+    -v ~/.cache/huggingface:/home/pythonuser/.cache/huggingface \
     xomoxcc/sipstuff:latest \
     python3 -m sipstuff.cli \
     callee_autoanswer --mode tts \
@@ -619,7 +669,73 @@ Notes:
 - `--network=host` is needed for SIP/RTP media traffic.
 - `--userns=keep-id:uid=1200,gid=1201` maps the container's `pythonuser` to your host user (rootless Podman).
 - The `ffmpeg` step in the WAV example ensures the file is in a SIP-friendly format (8 kHz, mono, 16-bit PCM).
-- The TTS example needs no host-side WAV file — piper generates speech inside the container. Use `--tts-sample-rate 8000` to resample for narrowband SIP.
+- The TTS example needs no host-side WAV file — Phonon generates speech inside the container (Piper if Phonon is unavailable). Use `--tts-sample-rate 8000` to resample for narrowband SIP.
+
+### Running Phonon offline (no token at runtime)
+
+`HF_TOKEN` is only needed to download the gated model. Once the model and the voice are in the Hugging Face cache, set `HF_HUB_OFFLINE=1` and the container needs neither the token nor network access to Hugging Face. Without `HF_HUB_OFFLINE=1`, `ptts` checks the repository online on every load, which fails for the gated model when no token is set (and then falls back to Piper).
+
+Download once, with the token:
+
+```bash
+podman run --rm --userns=keep-id:uid=1200,gid=1201 \
+    -e HF_TOKEN \
+    -v ~/.cache/huggingface:/home/pythonuser/.cache/huggingface \
+    xomoxcc/sipstuff:latest \
+    python3 -m sipstuff.cli tts "Test" -o /tmp/t.wav --tts-engine phonon
+```
+
+Run offline afterwards, without a token (the cache can be mounted read-only):
+
+```bash
+podman run --network=host -it --rm --userns=keep-id:uid=1200,gid=1201 \
+    -e HF_HUB_OFFLINE=1 \
+    -v ~/.cache/huggingface:/home/pythonuser/.cache/huggingface:ro \
+    xomoxcc/sipstuff:latest \
+    python3 -m sipstuff.cli \
+    call --server pbx.example.com --user 1000 --password changeme \
+    --dest +491234567890 --text "Achtung! Wasserstand kritisch!" --tts-sample-rate 8000
+```
+
+Alternatively point `--phonon-model` / `SIP_TTS_PHONON_MODEL` at a local checkpoint directory; local paths never download anything.
+
+In Kubernetes, an init container can fill a persistent cache so that only it sees the token. It first tries the cache offline, downloads if needed, and never blocks the pod (Piper stays as fallback):
+
+```yaml
+spec:
+  initContainers:
+    - name: phonon-model-fetch
+      image: xomoxcc/sipstuff:latest
+      command: ["sh", "-c"]
+      args:
+        - >-
+          HF_HUB_OFFLINE=1 sipstuff-cli tts "Test" -o /tmp/t.wav --tts-engine phonon
+          || sipstuff-cli tts "Test" -o /tmp/t.wav --tts-engine phonon
+          || echo "Phonon model not available, Piper fallback stays active"
+      env:
+        - name: HF_HOME
+          value: /hf-cache
+        - name: HF_TOKEN
+          valueFrom:
+            secretKeyRef: {name: hf-token, key: token, optional: true}
+      volumeMounts:
+        - {name: hf-cache, mountPath: /hf-cache}
+  containers:
+    - name: sipstuff
+      image: xomoxcc/sipstuff:latest
+      env:
+        - name: HF_HOME
+          value: /hf-cache
+        - name: HF_HUB_OFFLINE
+          value: "1"
+      volumeMounts:
+        - {name: hf-cache, mountPath: /hf-cache, readOnly: true}
+  volumes:
+    - name: hf-cache
+      persistentVolumeClaim: {claimName: hf-cache}
+```
+
+The volume must be writable for the init container's user (UID 1200 in the image; set `fsGroup` or run the init container as root). `HF_HUB_OFFLINE=1` also applies to faster-whisper, so STT models must be present as well. A complete pod with this init container (for `podman kube play`) is in [`simulate_files/pjsip-stack.yaml`](https://github.com/vroomfondel/sipstuff/blob/main/simulate_files/pjsip-stack.yaml); `simulate_files/stack.sh start` creates the `hf-token` secret from `HF_TOKEN` or `.hf-token.local`.
 
 ## Example Output
 
@@ -654,14 +770,15 @@ success = make_sip_call(
     repeat=2,
 )
 
-# Call with TTS (no WAV file needed)
+# Call with TTS (no WAV file needed); engine/voice come from config or SIP_TTS_* env vars,
+# piper_model is only used for the Piper fallback
 success = make_sip_call(
     server="pbx.local",
     user="1000",
     password="secret",
     destination="+491234567890",
     text="Achtung! Wasserstand kritisch!",
-    tts_model="de_DE-thorsten-high",
+    piper_model="de_DE-thorsten-high",
     pre_delay=1.0,
     post_delay=1.0,
 )
@@ -708,12 +825,12 @@ with SipCaller(config) as caller:
 
 ```python
 from sipstuff import generate_wav, TtsError
+from sipstuff.sipconfig import TtsConfig
 
-# Generate a WAV file from text (auto-downloads model on first use)
+# Generate a WAV file from text (Phonon by default, Piper fallback; models are auto-downloaded on first use)
 try:
     wav_path = generate_wav(
         text="Server nicht erreichbar!",
-        model="de_DE-thorsten-high",
         sample_rate=8000,  # resample for narrowband SIP (0 = keep native)
     )
     # wav_path is a temporary file — use it, then clean up
@@ -721,11 +838,24 @@ try:
 except TtsError as exc:
     print(f"TTS failed: {exc}")
 
-# With a specific output path and model directory
+# English Phonon model with an explicit TtsConfig
+wav_path = generate_wav(
+    text="Water level critical!",
+    output_path="/tmp/alert_tts.wav",
+    tts_config=TtsConfig(
+        engine="phonon",
+        phonon_model="hf://gradium/phonon-31m-en",
+        phonon_voice="Edwin",
+        phonon_lang="en",
+        sample_rate=8000,
+    ),
+)
+
+# Piper only, with a specific model directory
 wav_path = generate_wav(
     text="Wasserstand kritisch!",
     output_path="/tmp/alert_tts.wav",
-    data_dir="/opt/piper-voices",
+    tts_config=TtsConfig(engine="piper", model="de_DE-thorsten-high", data_dir="/opt/piper-voices"),
 )
 ```
 
@@ -792,7 +922,7 @@ try:
 except SipCallError as exc:
     print(f"SIP error: {exc}")  # registration, transport, or WAV issues
 except TtsError as exc:
-    print(f"TTS error: {exc}")  # piper not found, synthesis failed
+    print(f"TTS error: {exc}")  # no TTS engine usable, synthesis failed
 except SttError as exc:
     print(f"STT error: {exc}")  # faster-whisper not found, transcription failed
 ```
@@ -828,8 +958,12 @@ call:
   wait_for_silence: 0.0    # seconds of remote silence before playback (0 = disabled)
 
 tts:
-  model: "de_DE-thorsten-high"  # piper voice model (auto-downloaded on first use)
-  sample_rate: 0                # 0 = keep native (22050), use 8000 for narrowband SIP
+  engine: "auto"                           # auto = Phonon with Piper fallback, phonon, piper
+  phonon_model: "hf://gradium/phonon-40m-de"  # gated on Hugging Face (HF_TOKEN), CC BY-NC 4.0
+  phonon_voice: "Anton"
+  phonon_lang: "de"
+  model: "de_DE-thorsten-high"  # Piper voice model (fallback / engine: piper)
+  sample_rate: 0                # 0 = keep native engine rate, use 8000 for narrowband SIP
 ```
 
 ### NAT Traversal
@@ -910,12 +1044,16 @@ All settings can be set via `SIP_` prefixed environment variables:
 
 **TTS:**
 
-| Variable              | Maps to           |
-|-----------------------|-------------------|
-| `SIP_TTS_MODEL`       | `tts.model`       |
-| `SIP_TTS_SAMPLE_RATE` | `tts.sample_rate` |
-| `SIP_TTS_CUDA`        | `tts.use_cuda`    |
-| `SIP_TTS_DATA_DIR`    | `tts.data_dir`    |
+| Variable                | Maps to                                     |
+|-------------------------|---------------------------------------------|
+| `SIP_TTS_ENGINE`        | `tts.engine` (`auto`, `phonon`, `piper`)    |
+| `SIP_TTS_PHONON_MODEL`  | `tts.phonon_model`                          |
+| `SIP_TTS_PHONON_VOICE`  | `tts.phonon_voice`                          |
+| `SIP_TTS_PHONON_LANG`   | `tts.phonon_lang`                           |
+| `SIP_TTS_MODEL`         | `tts.model` (Piper)                         |
+| `SIP_TTS_SAMPLE_RATE`   | `tts.sample_rate`                           |
+| `SIP_TTS_CUDA`          | `tts.use_cuda` (Piper only)                 |
+| `SIP_TTS_DATA_DIR`      | `tts.data_dir` (Piper only)                 |
 
 **NAT traversal:**
 
@@ -974,7 +1112,10 @@ All settings can be set via `SIP_` prefixed environment variables:
 
 | Variable         | Default                       | Description                           |
 |------------------|-------------------------------|---------------------------------------|
-| `PIPER_DATA_DIR` | `~/.local/share/piper-voices` | Directory for downloaded voice models |
+| `PIPER_DATA_DIR` | `~/.local/share/piper-voices` | Directory for downloaded Piper voice models |
+| `HF_TOKEN` | (unset) | Hugging Face token, required for the gated `hf://gradium/phonon-40m-de` model |
+| `HF_HOME` | `~/.cache/huggingface` | Hugging Face cache where Phonon models are stored |
+| `HF_HUB_OFFLINE` | (unset) | Set to `1` to load Phonon models from the cache only (no token, no network) |
 
 **STT runtime (faster-whisper):**
 
@@ -1046,8 +1187,8 @@ Non-standard formats (stereo, different bit depths/rates) will produce warnings 
 | `vad.py`            | `VADAudioBuffer` — voice activity detection buffer for live transcription                                                                                                                 |
 | `audio.py`          | `resample_linear()` (numpy), `ensure_wav_16k_mono()` — audio format utilities                                                                                                             |
 | `snddevice_list.py` | Sound device enumeration utility                                                                                                                                                          |
-| `tts/tts.py`        | Piper TTS integration: text-to-WAV generation via Python API with optional resampling                                                                                                     |
-| `tts/live.py`       | Live TTS streaming: `PiperTTSProducer` (producer thread), `TTSMediaPort` (PJSIP consumer), `interactive_console()`                                                                        |
+| `tts/tts.py`        | TTS integration (Phonon default, Piper fallback): text-to-WAV generation via Python API with optional resampling                                                                                                     |
+| `tts/live.py`       | Live TTS streaming: `LiveTTSProducer` (producer thread; `PiperTTSProducer` kept as alias), `TTSMediaPort` (PJSIP consumer), `interactive_console()`                                                                        |
 | `stt/stt.py`        | Speech-to-text via faster-whisper: WAV transcription with Silero VAD pre-filtering and segment timestamps                                                                                 |
 | `stt/live.py`       | Live STT streaming during calls                                                                                                                                                           |
 | `autoanswer/`       | Callee auto-answer implementation (integrated as `callee_autoanswer` CLI subcommand)                                                                                                      |
@@ -1063,7 +1204,7 @@ Non-standard formats (stereo, different bit depths/rates) will produce warnings 
 ## Dockerfile (Two-Stage Build)
 
 1. **`pjsip-builder`** (`python:3.14-slim-trixie`): builds PJSIP from source, copies `.so` libs + Python SWIG bindings
-2. **Main image** (`python:3.14-slim-trixie`): copies PJSIP artifacts, installs sipstuff (including `piper-tts` via pip). Runs as non-root `pythonuser` (UID 1200). Locale `de_DE.UTF-8`, tz `Europe/Berlin`. Entrypoint: `tini`.
+2. **Main image** (`python:3.14-slim-trixie`): copies PJSIP artifacts, installs sipstuff (including `ptts` and `piper-tts` via pip). Runs as non-root `pythonuser` (UID 1200). Locale `de_DE.UTF-8`, tz `Europe/Berlin`. Entrypoint: `tini`.
 
 Optional build args:
 - `INSTALL_CUDA=true`: installs NVIDIA CUDA runtime libs for faster-whisper GPU inference

@@ -17,6 +17,31 @@ metadata:
   name: pjsip-stack
 spec:
   hostNetwork: true
+  initContainers:
+    # ---- Phonon-Modell einmalig in den HF-Cache laden -------------
+    # HF_TOKEN nur hier; ohne Secret und ohne Cache bleibt der Piper-Fallback aktiv.
+    - name: phonon-model-fetch
+      image: xomoxcc/sipstuff:latest
+      securityContext:
+        runAsUser: 0
+      command: ["sh", "-c"]
+      args:
+        - >-
+          HF_HUB_OFFLINE=1 sipstuff-cli tts "Test" -o /tmp/t.wav --tts-engine phonon
+          || sipstuff-cli tts "Test" -o /tmp/t.wav --tts-engine phonon
+          || echo "Phonon-Modell nicht verfuegbar, Piper-Fallback bleibt aktiv"
+      env:
+        - name: HF_HOME
+          value: /hf-cache
+        - name: HF_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: hf-token
+              key: token
+              optional: true
+      volumeMounts:
+        - name: hf-cache
+          mountPath: /hf-cache
   containers:
     # ---- Asterisk SIP-Server ------------------------------------
     - name: asterisk
@@ -99,6 +124,10 @@ spec:
       env:
         - name: LOG_LEVEL
           value: "3"
+        - name: HF_HOME
+          value: /hf-cache
+        - name: HF_HUB_OFFLINE
+          value: "1"
         # PulseAudio:
         # - name: PULSE_SERVER
         #   value: "unix:/run/user/1200/pulse/native"
@@ -118,6 +147,9 @@ spec:
           readOnly: true
         - name: piper-models
           mountPath: /piper-models
+          readOnly: true
+        - name: hf-cache
+          mountPath: /hf-cache
           readOnly: true
         - name: whisper-models
           mountPath: /whisper-models
@@ -172,6 +204,10 @@ spec:
       env:
         - name: LOG_LEVEL
           value: "3"
+        - name: HF_HOME
+          value: /hf-cache
+        - name: HF_HUB_OFFLINE
+          value: "1"
         # PulseAudio:
         # - name: PULSE_SERVER
         #   value: "unix:/run/user/1200/pulse/native"
@@ -184,6 +220,9 @@ spec:
           readOnly: true
         - name: piper-models
           mountPath: /piper-models
+          readOnly: true
+        - name: hf-cache
+          mountPath: /hf-cache
           readOnly: true
 
     # ---- PJSIP Realtime TTS ----------------------------------------
@@ -238,6 +277,10 @@ spec:
       env:
         - name: LOG_LEVEL
           value: "3"
+        - name: HF_HOME
+          value: /hf-cache
+        - name: HF_HUB_OFFLINE
+          value: "1"
         # PulseAudio:
         # - name: PULSE_SERVER
         #   value: "unix:/run/user/1200/pulse/native"
@@ -250,6 +293,9 @@ spec:
           readOnly: true
         - name: piper-models
           mountPath: /piper-models
+          readOnly: true
+        - name: hf-cache
+          mountPath: /hf-cache
           readOnly: true
         - name: whisper-models
           mountPath: /whisper-models
@@ -286,6 +332,10 @@ spec:
     - name: piper-models
       hostPath:
         path: ../sipstuff_data.local/piper-models
+        type: Directory
+    - name: hf-cache
+      hostPath:
+        path: ../sipstuff_data.local/hf-cache
         type: Directory
     - name: whisper-models
       hostPath:

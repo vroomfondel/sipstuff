@@ -3,17 +3,19 @@
 
 Provides the ``python -m sipstuff.cli`` command with five subcommands:
 
-- **tts**: Generate a WAV file from text using piper TTS.
+- **tts**: Generate a WAV file from text using Phonon TTS (Piper as fallback).
 - **stt**: Transcribe a WAV file to text using faster-whisper.
 - **call**: Register with a SIP server, dial a destination, play a WAV file
-  or piper-TTS-generated speech, and hang up.
+  or TTS-generated speech (Phonon, Piper fallback), and hang up.
 - **callee_autoanswer**: Auto-answer incoming calls and play WAV/TTS audio.
-- **callee_realtime-tts**: Auto-answer incoming calls with real-time Piper TTS.
+- **callee_realtime-tts**: Auto-answer incoming calls with real-time TTS.
 
 Examples:
     # TTS: generate a WAV file from text
     $ python -m sipstuff.cli tts "Hallo Welt" -o hello.wav
-    $ python -m sipstuff.cli tts "Hello World" -o hello.wav --model en_US-lessac-high --sample-rate 8000
+    $ python -m sipstuff.cli tts "Hello World" -o hello.wav --tts-engine phonon \
+        --phonon-model hf://gradium/phonon-31m-en --phonon-voice Edwin --phonon-lang en --sample-rate 8000
+    $ python -m sipstuff.cli tts "Hello World" -o hello.wav --tts-engine piper --model en_US-lessac-high
 
     # STT: transcribe a WAV file to text
     $ python -m sipstuff.cli stt recording.wav
@@ -286,6 +288,49 @@ def _add_audio_stream_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_tts_engine_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--tts-engine",
+        dest="tts_engine",
+        choices=["auto", "phonon", "piper"],
+        default=None,
+        help="TTS engine: auto = Phonon with Piper fallback, phonon = Phonon only, piper = Piper only (default: auto)",
+    )
+    parser.add_argument(
+        "--phonon-model",
+        dest="phonon_model",
+        default=None,
+        help="Phonon model (default: hf://gradium/phonon-40m-de; e.g. hf://gradium/phonon-31m-en)",
+    )
+    parser.add_argument("--phonon-voice", dest="phonon_voice", default=None, help="Phonon voice name (default: Anton)")
+    parser.add_argument(
+        "--phonon-lang", dest="phonon_lang", default=None, help="Phonon text-normalisation language (default: de)"
+    )
+
+
+def _tts_config_from_args(args: argparse.Namespace) -> TtsConfig:
+    env_keys = {
+        "engine": "SIP_TTS_ENGINE",
+        "phonon_model": "SIP_TTS_PHONON_MODEL",
+        "phonon_voice": "SIP_TTS_PHONON_VOICE",
+        "phonon_lang": "SIP_TTS_PHONON_LANG",
+    }
+    values: dict[str, object] = {}
+    for field, env_key in env_keys.items():
+        arg_val = getattr(args, "tts_engine" if field == "engine" else field, None)
+        val = arg_val if arg_val is not None else os.environ.get(env_key)
+        if val:
+            values[field] = val
+    if getattr(args, "model", None):
+        values["model"] = args.model
+    if getattr(args, "tts_data_dir", None):
+        values["data_dir"] = args.tts_data_dir
+    if getattr(args, "tts_cuda", False):
+        values["use_cuda"] = True
+    values["sample_rate"] = getattr(args, "sample_rate", 0) or 0
+    return TtsConfig.model_validate(values)
+
+
 # ── Shared override builder ───────────────────────────────────────────
 
 
@@ -362,6 +407,10 @@ def _build_callee_overrides(args: argparse.Namespace) -> dict[str, object]:
         overrides["tts_data_dir"] = tts_data_dir
     if getattr(args, "tts_cuda", False):
         overrides["tts_cuda"] = True
+    for tts_key in ("tts_engine", "phonon_model", "phonon_voice", "phonon_lang"):
+        tts_val = getattr(args, tts_key, None)
+        if tts_val is not None:
+            overrides[tts_key] = tts_val
 
     # STT overrides
     whisper_model = getattr(args, "whisper_model", None)
@@ -411,19 +460,23 @@ def parse_args() -> argparse.Namespace:
     sub = parser.add_subparsers(dest="command", required=True)
 
     # ── tts subcommand ──────────────────────────────────────────────
-    tts_parser = sub.add_parser("tts", help="Generate a WAV file from text using piper TTS")
+    tts_parser = sub.add_parser("tts", help="Generate a WAV file from text using Phonon TTS (Piper fallback)")
     tts_parser.add_argument("text", nargs="?", default=None, help="Text to synthesize")
     tts_parser.add_argument("--output", "-o", default=None, help="Output WAV file path")
     tts_parser.add_argument(
-        "--model", "-m", default="de_DE-thorsten-high", help="Piper voice model (default: de_DE-thorsten-high)"
+        "--model",
+        "-m",
+        default=None,
+        help="Piper voice model, used by --tts-engine piper and as fallback (default: de_DE-thorsten-high)",
     )
+    _add_tts_engine_args(tts_parser)
     tts_parser.add_argument(
         "--sample-rate", dest="sample_rate", type=int, default=0, help="Resample output to this rate in Hz (0 = native)"
     )
     tts_parser.add_argument(
         "--tts-data-dir",
         dest="tts_data_dir",
-        help="Directory for piper voice models (default: ~/.local/share/piper-voices)",
+        help="Directory for Piper voice models (Piper only; default: ~/.local/share/piper-voices)",
     )
     tts_parser.add_argument(
         "--play-audio",
@@ -450,7 +503,7 @@ def parse_args() -> argparse.Namespace:
         dest="tts_cuda",
         action="store_true",
         default=False,
-        help="Use CUDA GPU acceleration for Piper TTS",
+        help="Use CUDA GPU acceleration (Piper only)",
     )
     tts_parser.add_argument("--verbose", "-v", action="store_true", help="Verbose logging (DEBUG level)")
 
@@ -494,36 +547,37 @@ def parse_args() -> argparse.Namespace:
         "--interactive",
         action="store_true",
         default=False,
-        help="Interactive mode: type text in the console that gets spoken via live Piper TTS during the call",
+        help="Interactive mode: type text in the console that gets spoken via live TTS during the call",
     )
-    call_parser.add_argument(
-        "--text", help="Text to synthesize via piper TTS (or initial greeting in interactive mode)"
-    )
+    call_parser.add_argument("--text", help="Text to synthesize via TTS (or initial greeting in interactive mode)")
 
     # TTS options
     call_parser.add_argument(
-        "--piper-model", dest="piper_model", help="Piper voice model name (default: de_DE-thorsten-high)"
+        "--piper-model",
+        dest="piper_model",
+        help="Piper voice model name, used by --tts-engine piper and as fallback (default: de_DE-thorsten-high)",
     )
     call_parser.add_argument(
         "--piper-live-model",
         dest="piper_live_model",
         default=None,
-        help="Piper voice model name for live TTS in interactive mode (default: de_DE-thorsten-high)",
+        help="Piper voice model name for live TTS in interactive mode (overrides --piper-model there)",
     )
+    _add_tts_engine_args(call_parser)
     call_parser.add_argument(
         "--tts-sample-rate", dest="tts_sample_rate", type=int, help="Resample TTS output to this rate (default: native)"
     )
     call_parser.add_argument(
         "--tts-data-dir",
         dest="tts_data_dir",
-        help="Directory for piper voice models (default: ~/.local/share/piper-voices)",
+        help="Directory for Piper voice models (Piper only; default: ~/.local/share/piper-voices)",
     )
     call_parser.add_argument(
         "--tts-cuda",
         dest="tts_cuda",
         action="store_true",
         default=False,
-        help="Use CUDA GPU acceleration for Piper TTS",
+        help="Use CUDA GPU acceleration (Piper only)",
     )
 
     # Call parameters
@@ -706,23 +760,26 @@ def parse_args() -> argparse.Namespace:
         "--mode",
         choices=["none", "wav", "tts"],
         default="none",
-        help="Audio mode: none=no audio, wav=play WAV, tts=Piper TTS (default: none)",
+        help="Audio mode: none=no audio, wav=play WAV, tts=TTS (default: none)",
     )
     aa_parser.add_argument("--wav-file", dest="wav_file", help="Path to WAV file (requires --mode wav)")
     aa_parser.add_argument("--tts-text", dest="tts_text", help="Text for TTS announcement (requires --mode tts)")
     aa_parser.add_argument(
         "--piper-model",
         dest="piper_model",
-        default="de_DE-thorsten-high",
-        help="Piper TTS model name (default: de_DE-thorsten-high)",
+        default=None,
+        help="Piper TTS model name, used by --tts-engine piper and as fallback (default: de_DE-thorsten-high)",
     )
-    aa_parser.add_argument("--tts-data-dir", dest="tts_data_dir", default=None, help="Piper data directory")
+    _add_tts_engine_args(aa_parser)
+    aa_parser.add_argument(
+        "--tts-data-dir", dest="tts_data_dir", default=None, help="Piper data directory (Piper only)"
+    )
     aa_parser.add_argument(
         "--tts-cuda",
         dest="tts_cuda",
         action="store_true",
         default=False,
-        help="Use CUDA GPU acceleration for Piper TTS",
+        help="Use CUDA GPU acceleration (Piper only)",
     )
     aa_parser.add_argument("--start-wav", dest="start_wav", help="WAV file to play at the start of the call")
     aa_parser.add_argument("--end-wav", dest="end_wav", help="WAV file to play at the end of the call (before hangup)")
@@ -759,7 +816,7 @@ def parse_args() -> argparse.Namespace:
     )
 
     # ── callee_realtime-tts subcommand ──────────────────────────────
-    rt_parser = sub.add_parser("callee_realtime-tts", help="Auto-answer incoming calls with real-time Piper TTS")
+    rt_parser = sub.add_parser("callee_realtime-tts", help="Auto-answer incoming calls with real-time TTS")
     _add_sip_connection_args(rt_parser)
     _add_nat_args(rt_parser)
     _add_logging_args(rt_parser)
@@ -769,20 +826,21 @@ def parse_args() -> argparse.Namespace:
     rt_parser.add_argument(
         "--piper-live-model",
         dest="piper_live_model",
-        default="de_DE-thorsten-high",
-        help="Piper voice model for live TTS (default: de_DE-thorsten-high)",
+        default=None,
+        help="Piper voice model for live TTS, used by --tts-engine piper and as fallback (default: de_DE-thorsten-high)",
     )
+    _add_tts_engine_args(rt_parser)
     rt_parser.add_argument(
         "--tts-data-dir",
         dest="tts_data_dir",
-        help="Directory for piper voice models (default: ~/.local/share/piper-voices)",
+        help="Directory for Piper voice models (Piper only; default: ~/.local/share/piper-voices)",
     )
     rt_parser.add_argument(
         "--tts-cuda",
         dest="tts_cuda",
         action="store_true",
         default=False,
-        help="Use CUDA GPU acceleration for Piper TTS",
+        help="Use CUDA GPU acceleration (Piper only)",
     )
     rt_parser.add_argument(
         "--answer-delay",
@@ -831,14 +889,17 @@ def parse_args() -> argparse.Namespace:
     # Playback
     lt_playback = lt_parser.add_argument_group("Playback at call start")
     lt_playback.add_argument("--wav-file", dest="wav_file", default=None, help="WAV file to play at call start")
-    lt_playback.add_argument("--tts-text", dest="tts_text", default=None, help="Text for Piper TTS playback")
+    lt_playback.add_argument("--tts-text", dest="tts_text", default=None, help="Text for TTS playback")
     lt_playback.add_argument(
         "--piper-model",
         dest="piper_model",
-        default="de_DE-thorsten-high",
-        help="Piper TTS model (default: de_DE-thorsten-high)",
+        default=None,
+        help="Piper TTS model, used by --tts-engine piper and as fallback (default: de_DE-thorsten-high)",
     )
-    lt_playback.add_argument("--tts-data-dir", dest="tts_data_dir", default=None, help="Piper data directory")
+    _add_tts_engine_args(lt_parser)
+    lt_playback.add_argument(
+        "--tts-data-dir", dest="tts_data_dir", default=None, help="Piper data directory (Piper only)"
+    )
     lt_playback.add_argument(
         "--play-delay", dest="play_delay", type=float, default=0.0, help="Seconds to wait before playback (default: 0)"
     )
@@ -854,7 +915,7 @@ def parse_args() -> argparse.Namespace:
 def cmd_tts(args: argparse.Namespace) -> int:
     """Execute the ``tts`` subcommand.
 
-    Generates a WAV file from text using piper TTS, optionally plays it.
+    Generates a WAV file from text using Phonon TTS (Piper fallback), optionally plays it.
     When ``--play-audio`` is used without ``-o``, synthesis happens entirely
     in memory — no temporary file is created.  When ``--interactive`` is used,
     enters a REPL where typed text is spoken through speakers in real-time.
@@ -874,15 +935,20 @@ def cmd_tts(args: argparse.Namespace) -> int:
         except ValueError:
             _audio_device = args.audio_device
 
+    try:
+        tts_cfg = _tts_config_from_args(args)
+    except ValueError as exc:
+        logger.error(f"Invalid TTS configuration: {exc}")
+        return 1
+
     # ── Interactive mode ───────────────────────────────────────────
     if args.interactive:
         from sipstuff.audio import SounddeviceQueuePlayer
-        from sipstuff.sipconfig import TtsConfig
         from sipstuff.tts.live import PiperTTSProducer, interactive_console
 
         audio_queue: Queue[bytes] = Queue(maxsize=500)
         producer = PiperTTSProducer(
-            tts_config=TtsConfig(model=args.model, data_dir=args.tts_data_dir, use_cuda=args.tts_cuda),
+            tts_config=tts_cfg,
             audio_queue=audio_queue,
             target_rate=16000,
         )
@@ -915,10 +981,8 @@ def cmd_tts(args: argparse.Namespace) -> int:
         try:
             data, rate = synthesize_audio(
                 text=args.text,
-                model=args.model,
                 sample_rate=args.sample_rate,
-                data_dir=args.tts_data_dir,
-                use_cuda=args.tts_cuda,
+                tts_config=tts_cfg,
             )
             play_audio_data(data, rate, audio_device=_audio_device)
             return 0
@@ -932,11 +996,9 @@ def cmd_tts(args: argparse.Namespace) -> int:
     try:
         result_path = generate_wav(
             text=args.text,
-            model=args.model,
             output_path=args.output,
             sample_rate=args.sample_rate,
-            data_dir=args.tts_data_dir,
-            use_cuda=args.tts_cuda,
+            tts_config=tts_cfg,
         )
         logger.info(f"WAV written to {result_path}")
 
@@ -1026,6 +1088,11 @@ def cmd_call(args: argparse.Namespace) -> int:
     if tts_data_dir is not None:
         overrides["tts_data_dir"] = tts_data_dir
 
+    for tts_key in ("tts_engine", "phonon_model", "phonon_voice", "phonon_lang"):
+        tts_val = getattr(args, tts_key, None)
+        if tts_val is not None:
+            overrides[tts_key] = tts_val
+
     try:
         config = SipCallerConfig.from_config(config_path=args.config, overrides=overrides)
     except Exception as exc:
@@ -1047,10 +1114,6 @@ def cmd_call(args: argparse.Namespace) -> int:
         )
     elif wav_path:
         wav_play_override = WavPlayConfig(wav_path=wav_path)
-
-    if _interactive and not getattr(args, "piper_live_model", None):
-        logger.error("--interactive requires --piper-live-model (Piper voice model name)")
-        return 1
 
     if args.transcribe and not args.record_path:
         logger.error("--transcribe requires --record")
@@ -1113,10 +1176,10 @@ def cmd_call(args: argparse.Namespace) -> int:
 
         _audio_queue: Queue[bytes] = Queue(maxsize=500)
         _tts_producer = PiperTTSProducer(
-            tts_config=TtsConfig(
-                model=args.piper_live_model,
-                data_dir=tts_data_dir or config.tts.data_dir,
-                use_cuda=config.tts.use_cuda,
+            tts_config=(
+                config.tts.model_copy(update={"model": args.piper_live_model})
+                if getattr(args, "piper_live_model", None)
+                else config.tts
             ),
             audio_queue=_audio_queue,
             target_rate=CLOCK_RATE,
@@ -1180,6 +1243,7 @@ def cmd_call(args: argparse.Namespace) -> int:
                 "destination": args.dest,
                 "wav_file": args.wav or "(tts)",
                 "tts_text": args.text,
+                "tts_engine": config.tts.engine,
                 f"tts_model[{config.tts.model_type}]": config.tts.model,
                 "record_path": args.record_path,
                 "call_duration": call_result.call_duration if call_result else None,
@@ -1316,7 +1380,7 @@ def cmd_callee_realtime_tts(args: argparse.Namespace) -> int:
     from sipstuff.tts.live import CLOCK_RATE, PiperTTSProducer, interactive_console
 
     overrides = _build_callee_overrides(args)
-    # piper_live_model is the TTS model for realtime-tts (overrides piper_model)
+    # piper_live_model is the Piper model for realtime-tts (overrides piper_model)
     if getattr(args, "piper_live_model", None) is not None:
         overrides["piper_model"] = args.piper_live_model
 

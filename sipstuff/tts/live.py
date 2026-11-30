@@ -3,17 +3,16 @@ Live TTS streaming into PJSIP calls using a producer-consumer pattern.
 
 Provides the two core building blocks for real-time TTS streaming in SIP calls:
 
-- ``PiperTTSProducer``: Producer thread that synthesizes text chunk-by-chunk
-  via the Piper Python API and writes raw PCM data into a shared queue.
+- ``LiveTTSProducer``: Producer thread that streams synthesized speech from the
+  configured TTS engine (Phonon, Piper fallback) and writes raw PCM frames into a shared queue.
 - ``TTSMediaPort``: PJSUA2 ``AudioMediaPort`` consumer that drains the queue
   every 20 ms and feeds PCM frames to the PJSIP conference bridge.
 - ``interactive_console``: Helper that reads text from stdin and forwards it
-  to a ``PiperTTSProducer`` for live speaking during an active call.
+  to a ``LiveTTSProducer`` for live speaking during an active call.
 """
 
 import os
 import readline
-import struct
 import sys
 import threading
 from queue import Empty, Queue
@@ -21,10 +20,10 @@ from typing import Optional
 
 import numpy as np
 from loguru import logger
-from piper import PiperVoice
 
 from sipstuff.audio import resample_linear
 from sipstuff.sipconfig import TtsConfig
+from sipstuff.tts.engines import TtsEngine
 
 try:
     import pjsua2 as pj
@@ -51,8 +50,8 @@ CHANNEL_COUNT = 1
 # ============================================================
 
 
-class PiperTTSProducer:
-    """Producer thread that synthesizes text via the Piper Python API and enqueues PCM chunks.
+class LiveTTSProducer:
+    """Producer thread that streams synthesized speech from the TTS engine and enqueues PCM frames.
 
     Text requests submitted via ``speak()`` are processed sequentially in a
     dedicated background thread.  Each synthesized utterance is split into
@@ -60,7 +59,7 @@ class PiperTTSProducer:
     end-of-speech sentinel that the consumer can use to insert pauses.
 
     Example:
-        producer = PiperTTSProducer(tts_config, audio_queue)
+        producer = LiveTTSProducer(tts_config, audio_queue)
         producer.start()
         producer.speak("Hello world.")   # non-blocking
         producer.speak("Another line.") # queued, processed in order
@@ -81,7 +80,7 @@ class PiperTTSProducer:
                 ``load_tts_model()`` when ``start()`` is called.
             audio_queue: Shared queue into which synthesized PCM chunks are placed.
             target_rate: Target PCM sample rate in Hz.  Audio is resampled to
-                this rate when the Piper model's native rate differs.
+                this rate when the engine's native rate differs.
         """
         self._tts_config = tts_config
         self.audio_queue = audio_queue
@@ -90,17 +89,17 @@ class PiperTTSProducer:
         self.text_queue: "Queue[str | None]" = Queue()
         self._thread: Optional[threading.Thread] = None
         self._running = False
-        self._voice: PiperVoice | None = None
-        self._log = logger.bind(classname="PiperTTSProducer")
+        self._engine: TtsEngine | None = None
+        self._log = logger.bind(classname="LiveTTSProducer")
 
     def start(self) -> None:
-        """Load the Piper voice model and start the producer thread."""
+        """Load the TTS engine and start the producer thread."""
         from sipstuff.tts.tts import load_tts_model
 
         info = load_tts_model(self._tts_config)
-        self._voice = info.voice
+        self._engine = info.engine
 
-        self._log.info(f"Piper-Modell: {info.model_path}")
+        self._log.info(f"TTS-Engine: {info.engine.description}")
 
         self._running = True
         self._thread = threading.Thread(target=self._run, daemon=True, name="TTS-Producer")
@@ -146,57 +145,47 @@ class PiperTTSProducer:
                 self._log.error(f"TTS-Fehler: {e}")
 
     def _synthesize_and_enqueue(self, text: str) -> None:
-        """Synthesize one text utterance and push PCM chunks onto the audio queue.
+        """Stream one utterance from the engine and push exact 20 ms PCM frames onto the audio queue.
 
-        Uses the Piper Python API to synthesize text directly, iterating over
-        ``AudioChunk`` objects.  Raw PCM bytes are extracted, resampled to
-        ``target_rate`` when the model's native rate differs, split into 20 ms
-        frames (``SAMPLES_PER_FRAME`` samples each, zero-padded if the last
-        chunk is short), and enqueued as raw little-endian 16-bit PCM bytes.
-        A ``b"__EOS__"`` sentinel is appended after the last chunk.
+        Each engine chunk is resampled to ``target_rate``, appended to the sub-frame
+        remainder and cut into ``SAMPLES_PER_FRAME`` int16 LE frames that are enqueued
+        immediately.  The final partial frame is zero-padded; a ``b"__EOS__"`` sentinel follows.
 
         Args:
             text: The utterance to synthesize.
         """
         self._log.info(f'Synthetisiere: "{text}"')
-        assert self._voice is not None
+        assert self._engine is not None
 
-        all_samples: list[int] = []
-        source_rate = self._voice.config.sample_rate
+        remainder = np.zeros(0, dtype=np.int16)
+        total_frames = 0
 
-        for audio_chunk in self._voice.synthesize(text):
-            raw_bytes = audio_chunk.audio_int16_bytes
-            n_samples = len(raw_bytes) // 2
-            chunk_samples = list(struct.unpack(f"<{n_samples}h", raw_bytes))
-            all_samples.extend(chunk_samples)
+        def emit(buf: "np.ndarray[tuple[int], np.dtype[np.int16]]") -> "np.ndarray[tuple[int], np.dtype[np.int16]]":
+            nonlocal total_frames
+            n_frames = len(buf) // SAMPLES_PER_FRAME
+            for i in range(n_frames):
+                self.audio_queue.put(buf[i * SAMPLES_PER_FRAME : (i + 1) * SAMPLES_PER_FRAME].tobytes())
+            total_frames += n_frames
+            return buf[n_frames * SAMPLES_PER_FRAME :]
 
-        # Resampling falls nötig (Piper nutzt oft 22050 Hz)
-        if source_rate != self.target_rate:
-            arr = resample_linear(np.array(all_samples, dtype=np.float32), source_rate, self.target_rate)
-            all_samples = np.clip(arr, -32768, 32767).astype(np.int16).tolist()
+        try:
+            for audio, rate in self._engine.stream(text):
+                if rate != self.target_rate:
+                    audio = resample_linear(audio, rate, self.target_rate)
+                pcm = (np.clip(audio, -1.0, 1.0) * 32767.0).astype("<i2")
+                remainder = emit(np.concatenate((remainder, pcm)))
+        finally:
+            if len(remainder):
+                padded = np.zeros(SAMPLES_PER_FRAME, dtype="<i2")
+                padded[: len(remainder)] = remainder
+                emit(padded)
+            self.audio_queue.put(b"__EOS__")
 
-        # In Chunks aufteilen (SAMPLES_PER_FRAME pro Chunk = 20ms)
-        chunk_size = SAMPLES_PER_FRAME
-        total_chunks = 0
+        duration_ms = total_frames * SAMPLES_PER_FRAME / self.target_rate * 1000
+        self._log.info(f"TTS fertig: {total_frames} Chunks, ~{duration_ms:.0f}ms Audio")
 
-        for i in range(0, len(all_samples), chunk_size):
-            chunk = all_samples[i : i + chunk_size]
 
-            # Letzten Chunk mit Stille auffüllen
-            if len(chunk) < chunk_size:
-                chunk.extend([0] * (chunk_size - len(chunk)))
-
-            # PCM-Bytes in die Queue
-            pcm_bytes = struct.pack(f"<{chunk_size}h", *chunk)
-            self.audio_queue.put(pcm_bytes)
-            total_chunks += 1
-
-        # End-of-Speech Marker (leerer Bytes-Block)
-        # Wird vom Consumer erkannt um ggf. Pausen einzufügen
-        self.audio_queue.put(b"__EOS__")
-
-        duration_ms = (len(all_samples) / self.target_rate) * 1000
-        self._log.info(f"TTS fertig: {total_chunks} Chunks, ~{duration_ms:.0f}ms Audio")
+PiperTTSProducer = LiveTTSProducer
 
 
 # ============================================================
@@ -217,7 +206,7 @@ class TTSMediaPort(pj.AudioMediaPort):  # type: ignore[misc]
         """Initialize the media port and pre-compute the silence frame.
 
         Args:
-            audio_queue: Shared queue populated by ``PiperTTSProducer``.  Each
+            audio_queue: Shared queue populated by ``LiveTTSProducer``.  Each
                 item is either a ``SAMPLES_PER_FRAME``-length raw PCM bytes
                 object or the ``b"__EOS__"`` sentinel.
         """
@@ -271,7 +260,7 @@ class TTSMediaPort(pj.AudioMediaPort):  # type: ignore[misc]
 # ============================================================
 
 
-def interactive_console(tts_producer: PiperTTSProducer) -> None:
+def interactive_console(tts_producer: LiveTTSProducer) -> None:
     """Read text from stdin and speak it into the active call.
 
     Intended to run in a dedicated thread alongside an ongoing SIP call.

@@ -1,25 +1,20 @@
-"""Text-to-speech WAV generation using the piper Python API.
+"""Text-to-speech WAV generation (Phonon by default, Piper as fallback).
 
-Generates WAV files from text suitable for SIP playback.  Uses piper-tts ≥1.4.0
-which ships ``cp39-abi3`` wheels and works directly with Python 3.14 — no
-separate venv or subprocess workaround required.
-
-Voice models are auto-downloaded on first use into a persistent cache
+Generates WAV files or in-memory audio from text suitable for SIP playback.
+Engine selection is controlled by ``TtsConfig.engine``: ``auto`` tries Phonon
+and falls back to Piper when Phonon cannot be loaded or fails during synthesis.
+Piper voice models are auto-downloaded on first use into a persistent cache
 directory (default: ``~/.local/share/piper-voices``, override with the
-``PIPER_DATA_DIR`` environment variable).  Optional resampling via
-soundfile/numpy converts the native piper output (22 050 Hz) to
-SIP-friendly rates (8 000 Hz narrowband or 16 000 Hz wideband).
+``PIPER_DATA_DIR`` environment variable).
 
 Environment Variables:
-    PIPER_DATA_DIR: Directory for downloaded voice models
+    PIPER_DATA_DIR: Directory for downloaded Piper voice models
         (default: ``~/.local/share/piper-voices``).
 """
 
 import os
-import struct
 import tempfile
 import threading
-import wave
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,62 +22,69 @@ import numpy as np
 import numpy.typing as npt
 import soundfile as sf
 from loguru import logger
-from piper import PiperVoice
-from piper.download_voices import download_voice
 
 from sipstuff.audio import resample_linear
 from sipstuff.sipconfig import TtsConfig
+from sipstuff.tts.engines import (
+    PIPER_DATA_DIR,
+    FallbackEngine,
+    PhononEngine,
+    PiperEngine,
+    TtsEngine,
+    TtsError,
+)
 
-# Persistent model cache directory
-_PIPER_DATA_DIR = Path(os.getenv("PIPER_DATA_DIR", Path.home() / ".local" / "share" / "piper-voices"))
-
-
-class TtsError(Exception):
-    """Raised when TTS generation fails."""
+__all__ = [
+    "TtsError",
+    "TtsModelInfo",
+    "clear_tts_cache",
+    "generate_wav",
+    "load_tts_model",
+    "synthesize_audio",
+]
 
 
 @dataclass(frozen=True)
 class TtsModelInfo:
-    """Resolved TTS model info returned by ``load_tts_model()``."""
+    """Resolved TTS engine info returned by ``load_tts_model()``."""
 
-    voice: PiperVoice
-    model_path: Path
-    data_dir: Path
+    engine: TtsEngine
     use_cuda: bool = False
+    model_path: Path | None = None
+    data_dir: Path | None = None
 
 
-_TTS_CACHE: dict[tuple[str, str, bool], TtsModelInfo] = {}
+_CacheKey = tuple[str, str, str | None, str, str, str, bool]
+_TTS_CACHE: dict[_CacheKey, TtsModelInfo] = {}
 _TTS_CACHE_LOCK = threading.Lock()
 
 
-def _ensure_model(model: str, data_dir: Path) -> None:
-    """Download a piper voice model if not already present in ``data_dir``.
+def _legacy_config(model: str, sample_rate: int, data_dir: str | Path | None, use_cuda: bool) -> TtsConfig:
+    return TtsConfig(
+        model=model, sample_rate=sample_rate, data_dir=str(data_dir) if data_dir else None, use_cuda=use_cuda
+    )
 
-    Uses ``piper.download_voices.download_voice`` to fetch the model's
-    ``.onnx`` and ``.onnx.json`` files from HuggingFace.
 
-    Args:
-        model: Piper model name (e.g. ``"de_DE-thorsten-high"``).
-        data_dir: Directory to store downloaded model files.
+def _resolve_config(
+    model: str, sample_rate: int, data_dir: str | Path | None, use_cuda: bool, tts_config: TtsConfig | None
+) -> TtsConfig:
+    if tts_config is None:
+        return _legacy_config(model, sample_rate, data_dir, use_cuda)
+    if sample_rate > 0:
+        return tts_config.model_copy(update={"sample_rate": sample_rate})
+    return tts_config
 
-    Raises:
-        TtsError: If the download fails or the expected ``.onnx`` file
-            is missing after download.
-    """
-    model_path = data_dir / f"{model}.onnx"
-    if model_path.exists():
-        return
 
-    logger.info(f"TTS: downloading voice model '{model}' (first time only)...")
-    try:
-        download_voice(model, data_dir)
-    except Exception as exc:
-        raise TtsError(f"Failed to download voice model '{model}': {exc}") from exc
-
-    if not model_path.exists():
-        raise TtsError(f"Model download reported success but {model_path} not found")
-
-    logger.info(f"TTS: model downloaded to {model_path}")
+def _synth_resampled(text: str, cfg: TtsConfig) -> tuple[npt.NDArray[np.float32], int]:
+    info = load_tts_model(cfg)
+    audio, rate = info.engine.synth(text)
+    if audio.size == 0:
+        raise TtsError(f"{info.engine.name} produced no output")
+    if cfg.sample_rate > 0 and cfg.sample_rate != rate:
+        audio = resample_linear(audio, rate, cfg.sample_rate)
+        rate = cfg.sample_rate
+    logger.info(f"TTS: {info.engine.description} produced {len(audio)} samples at {rate} Hz")
+    return audio, rate
 
 
 def generate_wav(
@@ -92,30 +94,32 @@ def generate_wav(
     sample_rate: int = 0,
     data_dir: str | Path | None = None,
     use_cuda: bool = False,
+    *,
+    tts_config: TtsConfig | None = None,
 ) -> Path:
-    """Generate a WAV file from text using piper TTS.
+    """Generate a mono 16-bit WAV file from text.
 
     Args:
         text: Text to synthesize.
-        model: Piper model name (auto-downloaded on first use).
+        model: Piper model name (legacy; ignored when ``tts_config`` is given).
         output_path: Output WAV path. None = auto-generated temp file.
-        sample_rate: Resample to this rate (0 = keep piper native rate).
-                     Use 8000 for narrowband SIP or 16000 for wideband.
-        data_dir: Directory for voice models. None = PIPER_DATA_DIR env or ~/.local/share/piper-voices.
+        sample_rate: Resample to this rate (0 = keep engine native rate; non-zero overrides
+            ``tts_config.sample_rate``). Use 8000 for narrowband SIP or 16000 for wideband.
+        data_dir: Piper voice model directory (legacy; ignored when ``tts_config`` is given).
+        use_cuda: Piper CUDA flag (legacy; ignored when ``tts_config`` is given).
+        tts_config: Full TTS configuration including engine selection.
 
     Returns:
         Path to the generated WAV file.
 
     Raises:
-        TtsError: If piper is not found or synthesis fails.
+        TtsError: If the text is empty or synthesis fails.
     """
     if not text.strip():
         raise TtsError("Empty text provided for TTS")
 
-    cfg = TtsConfig(
-        model=model, sample_rate=sample_rate, data_dir=str(data_dir) if data_dir else None, use_cuda=use_cuda
-    )
-    info = load_tts_model(cfg)
+    cfg = _resolve_config(model, sample_rate, data_dir, use_cuda, tts_config)
+    audio, rate = _synth_resampled(text, cfg)
 
     if output_path is None:
         fd, tmp = tempfile.mkstemp(suffix=".wav", prefix="sipstuff_tts_")
@@ -124,20 +128,10 @@ def generate_wav(
     else:
         output_path = Path(output_path)
 
-    logger.info(f"TTS: generating speech for {len(text)} chars with model '{model}'")
-
     try:
-        with wave.open(str(output_path), "wb") as wav_file:
-            info.voice.synthesize_wav(text, wav_file)
+        sf.write(output_path, audio, rate, subtype="PCM_16")
     except Exception as exc:
-        raise TtsError(f"piper TTS synthesis failed: {exc}") from exc
-
-    if not output_path.is_file() or output_path.stat().st_size == 0:
-        raise TtsError("piper produced no output")
-
-    # Resample if requested
-    if sample_rate > 0:
-        _resample_wav(output_path, sample_rate)
+        raise TtsError(f"Failed to write WAV: {exc}") from exc
 
     logger.info(f"TTS: generated {output_path} ({output_path.stat().st_size} bytes)")
     return output_path
@@ -149,24 +143,23 @@ def synthesize_audio(
     sample_rate: int = 0,
     data_dir: str | Path | None = None,
     use_cuda: bool = False,
+    *,
+    tts_config: TtsConfig | None = None,
 ) -> tuple[npt.NDArray[np.float32], int]:
     """Synthesize text to a numpy float32 audio array in memory.
 
-    Unlike :func:`generate_wav`, this function does not write to disk.
-    Useful for immediate playback via sounddevice without a temp-file roundtrip.
-
     Args:
         text: Text to synthesize.
-        model: Piper model name (auto-downloaded on first use).
-        sample_rate: Resample to this rate (0 = keep piper native rate).
-                     Use 8000 for narrowband SIP or 16000 for wideband.
-        data_dir: Directory for voice models. None = PIPER_DATA_DIR env or
-            ``~/.local/share/piper-voices``.
-        use_cuda: Enable CUDA GPU acceleration for Piper TTS.
+        model: Piper model name (legacy; ignored when ``tts_config`` is given).
+        sample_rate: Resample to this rate (0 = keep engine native rate; non-zero overrides
+            ``tts_config.sample_rate``).
+        data_dir: Piper voice model directory (legacy; ignored when ``tts_config`` is given).
+        use_cuda: Piper CUDA flag (legacy; ignored when ``tts_config`` is given).
+        tts_config: Full TTS configuration including engine selection.
 
     Returns:
         A 2-tuple ``(audio, rate)`` where *audio* is a 1-D float32 numpy
-        array (normalised to −1.0 … 1.0) and *rate* is the effective
+        array (normalised to -1.0 ... 1.0) and *rate* is the effective
         sample rate in Hz.
 
     Raises:
@@ -174,134 +167,64 @@ def synthesize_audio(
     """
     if not text.strip():
         raise TtsError("Empty text provided for TTS")
-
-    cfg = TtsConfig(
-        model=model, sample_rate=sample_rate, data_dir=str(data_dir) if data_dir else None, use_cuda=use_cuda
-    )
-    info = load_tts_model(cfg)
-
-    logger.info(f"TTS: synthesizing {len(text)} chars with model '{model}' (in-memory)")
-
-    try:
-        all_samples: list[int] = []
-        native_rate: int = info.voice.config.sample_rate
-
-        for audio_chunk in info.voice.synthesize(text):
-            raw_bytes: bytes = audio_chunk.audio_int16_bytes
-            n_samples = len(raw_bytes) // 2
-            chunk_samples = list(struct.unpack(f"<{n_samples}h", raw_bytes))
-            all_samples.extend(chunk_samples)
-    except Exception as exc:
-        raise TtsError(f"piper TTS synthesis failed: {exc}") from exc
-
-    if not all_samples:
-        raise TtsError("piper produced no output")
-
-    # Convert int16 → float32 normalised
-    data = np.array(all_samples, dtype=np.float32) / 32768.0
-
-    # Resample if requested
-    effective_rate = native_rate
-    if sample_rate > 0 and sample_rate != native_rate:
-        data = resample_linear(data, native_rate, sample_rate)
-        effective_rate = sample_rate
-
-    logger.info(f"TTS: synthesized {len(data)} samples at {effective_rate} Hz")
-    return data, effective_rate
+    return _synth_resampled(text, _resolve_config(model, sample_rate, data_dir, use_cuda, tts_config))
 
 
-def _resample_wav(wav_path: Path, target_rate: int) -> None:
-    """Resample a WAV file in-place to ``target_rate`` Hz.
-
-    Reads the WAV via soundfile, delegates to :func:`sipstuff.audio.resample_linear`,
-    and writes back as mono 16-bit PCM.
-
-    Args:
-        wav_path: Path to the WAV file to resample (modified in-place).
-        target_rate: Target sample rate in Hz (e.g. 8000, 16000).
-
-    Raises:
-        TtsError: If reading or writing the WAV file fails.
-    """
-    try:
-        data, src_rate = sf.read(wav_path, dtype="float32")
-    except Exception as exc:
-        raise TtsError(f"Failed to read WAV for resampling: {exc}") from exc
-
-    if src_rate == target_rate:
-        return
-
-    # Convert to mono if stereo
-    if data.ndim > 1:
-        data = data.mean(axis=1)
-
-    resampled = resample_linear(data, src_rate, target_rate)
-
-    try:
-        sf.write(wav_path, resampled, target_rate, subtype="PCM_16")
-    except Exception as exc:
-        raise TtsError(f"Failed to write resampled WAV: {exc}") from exc
+def _piper_info(cfg: TtsConfig) -> TtsModelInfo:
+    engine = PiperEngine(cfg.model, cfg.data_dir, cfg.use_cuda)
+    return TtsModelInfo(engine=engine, use_cuda=cfg.use_cuda, model_path=engine.model_path, data_dir=engine.data_dir)
 
 
 def load_tts_model(cfg: TtsConfig) -> TtsModelInfo:
-    """Load a PiperVoice, ensure model is downloaded, return info.
+    """Load the configured TTS engine and return info (cached).
 
-    Cached by ``(model, data_dir, use_cuda)`` — subsequent calls with the
-    same config skip model loading and filesystem checks.
+    Cached by all engine-relevant config fields.  With ``engine="auto"`` a
+    Phonon load failure logs a warning and returns Piper; a successful Phonon
+    load is wrapped so that synthesis-time failures also fall back to Piper.
 
     Args:
-        cfg: TTS configuration with model name and optional data directory.
+        cfg: TTS configuration.
 
     Returns:
-        A :class:`TtsModelInfo` with loaded PiperVoice and model paths.
+        A :class:`TtsModelInfo` with the loaded engine.
 
     Raises:
-        TtsError: If the model cannot be found/downloaded or loaded.
+        TtsError: If the selected engine cannot be loaded (``auto`` raises
+            only when the Piper fallback fails as well).
     """
-    data_dir = Path(cfg.data_dir) if cfg.data_dir else _PIPER_DATA_DIR
-    key = (cfg.model, str(data_dir), cfg.use_cuda)
+    data_dir = Path(cfg.data_dir) if cfg.data_dir else PIPER_DATA_DIR
+    key: _CacheKey = (
+        cfg.engine,
+        cfg.phonon_model,
+        cfg.phonon_voice,
+        cfg.phonon_lang,
+        cfg.model,
+        str(data_dir),
+        cfg.use_cuda,
+    )
 
     with _TTS_CACHE_LOCK:
         if key in _TTS_CACHE:
             return _TTS_CACHE[key]
 
-    data_dir.mkdir(parents=True, exist_ok=True)
-    _ensure_model(cfg.model, data_dir)
-    model_path = data_dir / f"{cfg.model}.onnx"
-
-    if cfg.use_cuda:
+    if cfg.engine == "piper":
+        info = _piper_info(cfg)
+    elif cfg.engine == "phonon":
+        info = TtsModelInfo(engine=PhononEngine(cfg.phonon_model, cfg.phonon_voice, cfg.phonon_lang))
+    else:
         try:
-            import onnxruntime  # type: ignore[import-untyped]
+            phonon = PhononEngine(cfg.phonon_model, cfg.phonon_voice, cfg.phonon_lang)
+        except TtsError as exc:
+            logger.warning(f"TTS: Phonon unavailable ({exc}) — falling back to Piper '{cfg.model}'")
+            info = _piper_info(cfg)
+        else:
+            info = TtsModelInfo(engine=FallbackEngine(phonon, lambda: _piper_info(cfg).engine), use_cuda=cfg.use_cuda)
 
-            providers = onnxruntime.get_available_providers()
-            if "CUDAExecutionProvider" not in providers:
-                logger.warning(
-                    "CUDA requested but CUDAExecutionProvider not available "
-                    f"(providers: {providers}) — falling back to CPU"
-                )
-        except ImportError:
-            logger.warning("CUDA requested but onnxruntime not importable — falling back to CPU")
-
-    try:
-        voice = PiperVoice.load(str(model_path), use_cuda=cfg.use_cuda)
-    except Exception as exc:
-        raise TtsError(f"Failed to load piper voice model '{cfg.model}': {exc}") from exc
-
-    device = "cuda" if cfg.use_cuda else "cpu"
-    logger.info(f"Piper TTS model '{cfg.model}' loaded (device={device})")
-
-    info = TtsModelInfo(
-        voice=voice,
-        model_path=model_path,
-        data_dir=data_dir,
-        use_cuda=cfg.use_cuda,
-    )
     with _TTS_CACHE_LOCK:
-        _TTS_CACHE.setdefault(key, info)
-        return _TTS_CACHE[key]
+        return _TTS_CACHE.setdefault(key, info)
 
 
 def clear_tts_cache() -> None:
-    """Clear cached TTS model info, forcing re-discovery on next use."""
+    """Clear cached TTS engines, forcing re-loading on next use."""
     with _TTS_CACHE_LOCK:
         _TTS_CACHE.clear()

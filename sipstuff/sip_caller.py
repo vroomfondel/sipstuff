@@ -42,7 +42,7 @@ from sipstuff.sipconfig import (
     VadConfig,
     WavPlayConfig,
 )
-from sipstuff.tts.live import BITS_PER_SAMPLE, CHANNEL_COUNT, CLOCK_RATE, PiperTTSProducer, TTSMediaPort
+from sipstuff.tts.live import BITS_PER_SAMPLE, CHANNEL_COUNT, CLOCK_RATE, LiveTTSProducer, TTSMediaPort
 
 
 class SipCaller(SipEndpoint):
@@ -134,7 +134,7 @@ class SipCaller(SipEndpoint):
         stt: SttConfig | None = None,
         stt_live: SttConfig | None = None,
         vad: VadConfig | None = None,
-        tts_producer: PiperTTSProducer | None = None,
+        tts_producer: LiveTTSProducer | None = None,
         initial_tts_text: str | None = None,
     ) -> bool:
         """Place a SIP call, optionally play a WAV file on answer, and hang up.
@@ -199,10 +199,8 @@ class SipCaller(SipEndpoint):
             _tts_cfg = _wav_play.tts_config or self.config.tts
             _tts_temp = _generate_wav(
                 text=_wav_play.tts_text,
-                model=_tts_cfg.model,
                 sample_rate=_tts_cfg.sample_rate or 16000,
-                data_dir=_tts_cfg.data_dir,
-                use_cuda=_tts_cfg.use_cuda,
+                tts_config=_tts_cfg,
             )
             _tts_temp_path = str(_tts_temp)
             _wav_play = WavPlayConfig(wav_path=_tts_temp_path, pause_before=_wav_play.pause_before)

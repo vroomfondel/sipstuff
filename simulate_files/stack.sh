@@ -27,6 +27,10 @@ TTS_NAME="${POD_NAME}-pjsip-tts"
 PIPER_MODEL_DIR="${SCRIPT_DIR}/../sipstuff_data.local/piper-models"
 PIPER_MODEL_NAME="de_DE-thorsten-high.onnx"
 
+HF_CACHE_DIR="${SCRIPT_DIR}/../sipstuff_data.local/hf-cache"
+HF_TOKEN_FILE="${PROJECT_ROOT}/.hf-token.local"
+HF_SECRET_NAME="hf-token"
+
 SIP_DOMAIN="127.0.0.1"
 
 # ---- Hilfsfunktionen -----------------------------------------
@@ -42,6 +46,21 @@ require_model() {
         echo "  wget -P ${PIPER_MODEL_DIR}/ \\"
         echo "    https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high/de_DE-thorsten-high.onnx.json"
         exit 1
+    fi
+}
+
+prepare_hf() {
+    mkdir -p "${HF_CACHE_DIR}"
+    local token="${HF_TOKEN:-}"
+    if [[ -z "$token" && -f "${HF_TOKEN_FILE}" ]]; then
+        token="$(sed -n 's/^token:[[:space:]]*//p' "${HF_TOKEN_FILE}")"
+    fi
+    if [[ -n "$token" ]]; then
+        printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: %s\ntype: Opaque\ndata:\n  token: %s\n' \
+            "${HF_SECRET_NAME}" "$(printf %s "$token" | base64 -w0)" | podman kube play --replace - >/dev/null
+        echo "HF-Token als podman secret '${HF_SECRET_NAME}' hinterlegt."
+    else
+        echo "Kein HF-Token (HF_TOKEN oder ${HF_TOKEN_FILE}): Phonon nur aus vorhandenem Cache, sonst Piper."
     fi
 }
 
@@ -65,6 +84,7 @@ wait_for_asterisk() {
 
 cmd_start() {
     require_model
+    prepare_hf
 
     echo "=== Starte PJSIP Stack via kube play ==="
     cd "$SCRIPT_DIR"
@@ -85,6 +105,7 @@ cmd_stop() {
     echo "=== Stoppe PJSIP Stack ==="
     cd "$SCRIPT_DIR"
     podman kube down pjsip-stack.yaml 2>/dev/null || true
+    podman secret rm "${HF_SECRET_NAME}" >/dev/null 2>&1 || true
     echo "Pod entfernt."
 }
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""PJSIP callee call handler for real-time Piper TTS streaming.
+"""PJSIP callee call handler for real-time TTS streaming.
 
 Implements a producer-consumer architecture for streaming synthesised speech
 into incoming SIP calls:
 
-- ``PiperTTSProducer`` (producer): synthesises text chunk-by-chunk in a
+- ``LiveTTSProducer`` (producer): synthesises text chunk-by-chunk in a
   dedicated thread and writes raw PCM data into a shared ``Queue``.
 - ``TTSMediaPort`` (consumer): a custom ``pj.AudioMediaPort`` that drains the
   queue frame-by-frame and feeds the samples into the PJSIP conference bridge.
@@ -40,7 +40,7 @@ from sipstuff.tts.live import (
     BITS_PER_SAMPLE,
     CHANNEL_COUNT,
     CLOCK_RATE,
-    PiperTTSProducer,
+    LiveTTSProducer,
     TTSMediaPort,
     interactive_console,
 )
@@ -79,7 +79,7 @@ class SipCalleeRealtimeTtsCall(SipCalleeCall):
         call_id: int,
         *,
         audio_queue: "Queue[bytes]",
-        tts_producer: PiperTTSProducer,
+        tts_producer: LiveTTSProducer,
         initial_text: str | None = None,
         sequence: PlaybackSequence | None = None,
         audio_buffer: VADAudioBuffer | None = None,
@@ -94,7 +94,7 @@ class SipCalleeRealtimeTtsCall(SipCalleeCall):
             account: The ``SipCalleeAccount`` that received the incoming call.
             call_id: PJSIP call identifier passed to the ``pj.Call`` base class.
             audio_queue: Shared queue of raw PCM chunks produced by
-                ``PiperTTSProducer`` and consumed by ``TTSMediaPort``.
+                ``LiveTTSProducer`` and consumed by ``TTSMediaPort``.
             tts_producer: Producer instance used to enqueue synthesised speech.
             initial_text: Text to speak once the media port is active (and
                 after any WAV sequence has finished). ``None`` skips TTS.

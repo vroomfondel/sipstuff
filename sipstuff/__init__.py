@@ -2,8 +2,8 @@
 
 Provides a high-level convenience function (``make_sip_call``) for one-shot
 calls and a context-manager class (``SipCaller``) for placing multiple calls
-on a single SIP registration.  Text-to-speech is handled by piper TTS
-(``generate_wav``).  Speech-to-text transcription of recorded calls is
+on a single SIP registration.  Text-to-speech uses Phonon by default with Piper as
+fallback (``generate_wav``).  Speech-to-text transcription of recorded calls is
 provided by faster-whisper (``transcribe_wav``).
 
 Typical usage::
@@ -25,7 +25,7 @@ import os
 import sys
 from pathlib import Path
 
-__version__ = "0.0.4"
+__version__ = "0.0.5"
 
 from typing import Any, Callable, Dict
 
@@ -171,7 +171,7 @@ def make_sip_call(
         destination: Phone number or full SIP URI to call.
         wav_file: Path to the WAV file to play on answer.
             Mutually exclusive with ``text``.
-        text: Text to synthesize via piper TTS and play on answer.
+        text: Text to synthesize via TTS (Phonon, Piper fallback) and play on answer.
             Mutually exclusive with ``wav_file``.
         port: SIP server port (default: 5060).
         timeout: Maximum seconds to wait for the remote party to answer.
@@ -180,8 +180,8 @@ def make_sip_call(
         post_delay: Seconds to wait after playback completes before hanging up.
         inter_delay: Seconds of silence between WAV repeats.
         repeat: Number of times to play the WAV file.
-        piper_model: Piper voice model name for TTS (auto-downloaded on
-            first use).
+        piper_model: Piper voice model name used for the Piper fallback
+            (auto-downloaded on first use).
         play_audio: If ``True``, play remote-party audio on the local
             sound device via ``sounddevice``.
 
@@ -191,7 +191,7 @@ def make_sip_call(
 
     Raises:
         SipCallError: On SIP registration, transport, or WAV playback errors.
-        TtsError: If piper TTS generation fails.
+        TtsError: If TTS generation fails.
         ValueError: If neither ``wav_file`` nor ``text`` is provided,
             or if both are provided.
     """

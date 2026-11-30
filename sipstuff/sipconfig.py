@@ -103,24 +103,46 @@ class CallConfig(BaseModel):
     # => and each sequece-step is defined by a config (WavPlayConfig, STTConfig, TtsConfig)
 
 
+_FLAT_TTS_KEYS: dict[str, str] = {
+    "piper_model": "model",
+    "tts_sample_rate": "sample_rate",
+    "tts_cuda": "use_cuda",
+    "tts_data_dir": "data_dir",
+    "tts_engine": "engine",
+    "phonon_model": "phonon_model",
+    "phonon_voice": "phonon_voice",
+    "phonon_lang": "phonon_lang",
+}
+
+
 class TtsConfig(BaseModel):
-    """Piper TTS voice model and output settings.
+    """TTS engine selection, voice settings and output settings.
 
     Attributes:
-        model: Piper voice model name (auto-downloaded on first use).
+        engine: ``"auto"`` = Phonon with Piper fallback, ``"phonon"`` = Phonon only,
+            ``"piper"`` = Piper only.
+        phonon_model: Phonon model (``hf://owner/name``, local directory or config.json).
+        phonon_voice: Phonon voice name (None = model default).
+        phonon_lang: Phonon text-normalisation language (e.g. ``"de"``, ``"en"``).
+        model: Piper voice model name (auto-downloaded on first use). Piper only.
         sample_rate: Resample TTS output to this rate in Hz.
-            0 keeps the native piper rate (~22 050 Hz).  Use 8000 for
+            0 keeps the native engine rate.  Use 8000 for
             narrowband SIP or 16000 for wideband.
-        data_dir: Piper voice model directory (None = default).
+        data_dir: Piper voice model directory (None = default). Piper only.
+        use_cuda: CUDA acceleration for Piper. Piper only.
     """
 
-    model: str = Field(default="de_DE-thorsten-high", description="Piper voice model name")
-    sample_rate: int = Field(default=0, ge=0, le=48000, description="Resample to this rate (0 = keep native)")
-    data_dir: str | None = Field(default=None, description="Piper voice model directory (None = default)")
-    use_cuda: bool = Field(default=False, description="Use CUDA GPU acceleration for Piper TTS")
-    model_type: Literal["piper"] = Field(
-        default="piper", description="Type of model - at the moment only piper supported."
+    engine: Literal["auto", "phonon", "piper"] = Field(
+        default="auto", description="TTS engine: auto (Phonon, Piper fallback), phonon, piper"
     )
+    phonon_model: str = Field(default="hf://gradium/phonon-40m-de", description="Phonon model (hf://owner/name)")
+    phonon_voice: str | None = Field(default="Anton", description="Phonon voice name (None = model default)")
+    phonon_lang: str = Field(default="de", description="Phonon text-normalisation language")
+    model: str = Field(default="de_DE-thorsten-high", description="Piper voice model name (Piper only)")
+    sample_rate: int = Field(default=0, ge=0, le=48000, description="Resample to this rate (0 = keep native)")
+    data_dir: str | None = Field(default=None, description="Piper voice model directory (Piper only; None = default)")
+    use_cuda: bool = Field(default=False, description="Use CUDA GPU acceleration (Piper only)")
+    model_type: Literal["piper"] = Field(default="piper", description="Type of the Piper model (Piper only).")
 
 
 class NatConfig(BaseModel):
@@ -586,6 +608,10 @@ class SipEndpointConfig(BaseModel):
             "SIP_STT_LIVE_DEVICE": ("stt_live", "device"),
             "SIP_STT_LIVE_LANGUAGE": ("stt_live", "language"),
             "SIP_STT_LIVE_DATA_DIR": ("stt_live", "data_dir"),
+            "SIP_TTS_ENGINE": ("tts", "engine"),
+            "SIP_TTS_PHONON_MODEL": ("tts", "phonon_model"),
+            "SIP_TTS_PHONON_VOICE": ("tts", "phonon_voice"),
+            "SIP_TTS_PHONON_LANG": ("tts", "phonon_lang"),
             "SIP_TTS_CUDA": ("tts", "use_cuda"),
             "SIP_TTS_DATA_DIR": ("tts", "data_dir"),
             "SIP_AUTO_ANSWER": ("callee", "auto_answer"),
@@ -642,6 +668,8 @@ class SipEndpointConfig(BaseModel):
                     data.setdefault("tts", {})["use_cuda"] = val
                 elif key == "tts_data_dir":
                     data.setdefault("tts", {})["data_dir"] = val
+                elif key in _FLAT_TTS_KEYS:
+                    data.setdefault("tts", {})[_FLAT_TTS_KEYS[key]] = val
                 elif key == "stt_data_dir":
                     data.setdefault("stt", {})["data_dir"] = val
                 elif key == "stt_model":
@@ -736,8 +764,8 @@ class SipCallerConfig(SipEndpointConfig):
 
         Allows callers to pass ``CallConfig`` fields (``timeout``, ``pre_delay``,
         …) and TTS shorthand keys (``piper_model``, ``tts_sample_rate``) at the
-        top level instead of nesting them.  No-ops when ``"call"`` is already
-        present in ``data``.
+        top level instead of nesting them.  Call fields are left alone when
+        ``"call"`` is already present in ``data``.
 
         Args:
             data: Raw input data passed to the model validator.  Non-dict
@@ -748,20 +776,17 @@ class SipCallerConfig(SipEndpointConfig):
         """
         if not isinstance(data, dict):
             return data
-        if "call" in data:
-            return data
         call_keys = {"timeout", "pre_delay", "post_delay", "inter_delay", "repeat", "wait_for_silence"}
-        call_data = {k: data.pop(k) for k in list(data.keys()) if k in call_keys}
+        call_data = {} if "call" in data else {k: data.pop(k) for k in list(data.keys()) if k in call_keys}
         tts_data: dict[str, Any] = {}
         for k in list(data.keys()):
-            if k == "piper_model":
-                tts_data["model"] = data.pop(k)
-            elif k == "tts_sample_rate":
-                tts_data["sample_rate"] = data.pop(k)
+            if k in _FLAT_TTS_KEYS:
+                tts_data[_FLAT_TTS_KEYS[k]] = data.pop(k)
         if call_data:
             data["call"] = call_data
         if tts_data:
-            data["tts"] = tts_data
+            existing = data.get("tts")
+            data["tts"] = {**existing, **tts_data} if isinstance(existing, dict) else tts_data
         return data
 
     @model_validator(mode="after")
@@ -847,10 +872,8 @@ class SipCalleeConfig(SipEndpointConfig):
         # Flatten TTS shorthand keys (same as SipCallerConfig._flatten_caller_fields)
         tts_data: dict[str, Any] = {}
         for k in list(data.keys()):
-            if k == "piper_model":
-                tts_data["model"] = data.pop(k)
-            elif k == "tts_sample_rate":
-                tts_data["sample_rate"] = data.pop(k)
+            if k in _FLAT_TTS_KEYS:
+                tts_data[_FLAT_TTS_KEYS[k]] = data.pop(k)
         if tts_data:
             if "tts" in data and isinstance(data["tts"], dict):
                 data["tts"].update(tts_data)
