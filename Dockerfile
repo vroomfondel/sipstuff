@@ -147,10 +147,40 @@ RUN if [ "$install_openvino" = "true" ]; then \
     apt update && \
     apt -y install --no-install-recommends build-essential linux-libc-dev && \
     runuser -u ${UNAME} -- env PATH="/home/${UNAME}/.local/bin:$PATH" \
-        pip install --no-cache-dir ".[openvino]" && \
+        pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch torchvision && \
     runuser -u ${UNAME} -- env PATH="/home/${UNAME}/.local/bin:$PATH" \
-        pip uninstall -y torch torchvision torchaudio nncf && \
+        pip install --no-cache-dir ".[openvino]" && \
     apt -y purge --auto-remove build-essential linux-libc-dev && \
+    rm -rf /var/lib/apt/lists/*; \
+    fi
+
+# Intel OpenCL runtime for the OpenVINO GPU plugin (amd64 only); legacy1 covers Gen8-Gen11, the current release Gen12+
+RUN if [ "$install_openvino" = "true" ] && [ "$(uname -m)" = "x86_64" ]; then \
+    apt update && \
+    apt -y install --no-install-recommends curl ca-certificates ocl-icd-libopencl1 && \
+    mkdir /tmp/intel-ocl && cd /tmp/intel-ocl && \
+    igc=https://github.com/intel/intel-graphics-compiler/releases/download && \
+    neo=https://github.com/intel/compute-runtime/releases/download && \
+    curl -fsSL --remote-name-all \
+        $igc/igc-1.0.17537.20/intel-igc-core_1.0.17537.20_amd64.deb \
+        $igc/igc-1.0.17537.20/intel-igc-opencl_1.0.17537.20_amd64.deb \
+        $neo/24.35.30872.22/intel-opencl-icd-legacy1_24.35.30872.22_amd64.deb \
+        $igc/v2.43.9/intel-igc-core-2_2.43.9+23453_amd64.deb \
+        $igc/v2.43.9/intel-igc-opencl-2_2.43.9+23453_amd64.deb \
+        $neo/26.44.40734.8/intel-opencl-icd_26.44.40734.8-0_amd64.deb \
+        $neo/26.44.40734.8/libigdgmm12_22.10.2_amd64.deb && \
+    printf '%s  %s\n' \
+        7f2af5b0e567a43625a748effb744d0b3c96acf805467d099e46eee617e11b2a intel-igc-core_1.0.17537.20_amd64.deb \
+        ac2088331d55c7de15bd57373f73630e95b40e1275934bcfd96bf0c3e03769a7 intel-igc-opencl_1.0.17537.20_amd64.deb \
+        1ac4639c148ab6c9db6bc5a7733ca40bac3782cccc5b3da8e8cb7da8e8f20b1b intel-opencl-icd-legacy1_24.35.30872.22_amd64.deb \
+        552916f771d8ec69a04e88f7c5a760f29c9cb2302dbf721ebde2144eae94817f intel-igc-core-2_2.43.9+23453_amd64.deb \
+        aec09bf2e1f30f6bfb79597a42b3f7d9935c5835c5cfbf863f28ceff48fc88d6 intel-igc-opencl-2_2.43.9+23453_amd64.deb \
+        9d54a23957cb695a9602d389e70d124b3734331a732e7e20074bb6894e221d22 intel-opencl-icd_26.44.40734.8-0_amd64.deb \
+        053fceadb84a1d2f9a30a0d1bc9b16424b3f1a90cc49900fcd80aadcf25c8a4d libigdgmm12_22.10.2_amd64.deb \
+        | sha256sum -c - && \
+    apt -y install --no-install-recommends ./*.deb && \
+    cd / && rm -rf /tmp/intel-ocl && \
+    apt -y purge --auto-remove curl && \
     rm -rf /var/lib/apt/lists/*; \
     fi
 

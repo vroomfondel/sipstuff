@@ -24,6 +24,7 @@ from typing import Any
 
 import numpy as np
 import numpy.typing as npt
+import soundfile as sf
 from loguru import logger
 
 from sipstuff.audio import resample_linear
@@ -50,6 +51,7 @@ _WHISPER_DATA_DIR = Path(os.getenv("WHISPER_DATA_DIR", Path.home() / ".local" / 
 _DEFAULT_MODEL = os.getenv("WHISPER_MODEL", "medium")
 _DEFAULT_DEVICE = os.getenv("WHISPER_DEVICE", "cpu")
 _DEFAULT_COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", "")
+_DEFAULT_OPENVINO_DEVICE = os.getenv("OPENVINO_DEVICE", "CPU")
 
 _MODEL_CACHE: dict[tuple[str, str, str, str, str], Any] = {}
 _MODEL_CACHE_LOCK = threading.Lock()
@@ -124,7 +126,11 @@ def _transcribe_openvino(
     log.info(f"Transcribing {wav_path.name} (model={model}, lang={language}, backend=openvino)")
 
     try:
-        result = pipeline(str(wav_path), return_timestamps=True, generate_kwargs={"language": language})
+        samples, rate = sf.read(str(wav_path), dtype="float32", always_2d=True)
+        audio = resample_linear(samples.mean(axis=1), rate, 16000)
+        result = pipeline(
+            {"raw": audio, "sampling_rate": 16000}, return_timestamps=True, generate_kwargs={"language": language}
+        )
     except Exception as exc:
         raise SttError(f"OpenVINO transcription failed: {exc}") from exc
 
@@ -145,7 +151,7 @@ def _transcribe_openvino(
 
     log.info(f"Transcribed ({language}, backend=openvino): {len(segment_list)} segments, {len(text)} chars")
     stt_meta: dict[str, Any] = {
-        "audio_duration": None,
+        "audio_duration": round(len(audio) / 16000, 2),
         "language": language,
         "language_probability": None,
         "segments": segment_list,
@@ -162,6 +168,7 @@ def transcribe_wav(
     data_dir: str | Path | None = None,
     vad_filter: bool = True,
     backend: str = "faster-whisper",
+    openvino_device: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Transcribe a WAV file to text using faster-whisper or OpenVINO.
 
@@ -212,8 +219,16 @@ def transcribe_wav(
         compute_type=compute_type or _DEFAULT_COMPUTE_TYPE or None,
         data_dir=str(model_dir),
         language=language,
+        openvino_device=openvino_device or _DEFAULT_OPENVINO_DEVICE,
     )
-    loaded_model = load_stt_model(cfg)
+    if backend == "openvino":
+        _require_openvino()
+    else:
+        _require_faster_whisper()
+    try:
+        loaded_model = load_stt_model(cfg)
+    except Exception as exc:
+        raise SttError(f"STT model '{model}' failed to load: {exc}") from exc
 
     if backend == "openvino":
         return _transcribe_openvino(wav_path, model, language, loaded_model)
@@ -282,12 +297,13 @@ def _load_stt_model_uncached(cfg: SttConfig) -> Any:
     if cfg.backend == "openvino":
         if not OPENVINO_AVAILABLE:
             raise ImportError("OpenVINO STT not available. Install with: pip install optimum-intel[openvino]")
-        log.info(f"Loading OpenVINO model '{cfg.model}'...")
+        log.info(f"Loading OpenVINO model '{cfg.model}' on {cfg.openvino_device}...")
         ov_kwargs: dict[str, Any] = {}
         if cfg.data_dir is not None:
             ov_kwargs["cache_dir"] = str(cfg.data_dir)
-        ov_model = OVModelForSpeechSeq2Seq.from_pretrained(cfg.model, **ov_kwargs)
+        ov_model = OVModelForSpeechSeq2Seq.from_pretrained(cfg.model, device=cfg.openvino_device, **ov_kwargs)
         processor = AutoProcessor.from_pretrained(cfg.model, **ov_kwargs)
+        log.info(f"OpenVINO model loaded on device {cfg.openvino_device}")
         return hf_pipeline(
             "automatic-speech-recognition",
             model=ov_model,
@@ -314,7 +330,11 @@ def load_stt_model(cfg: SttConfig) -> Any:
     Concurrent loads of the same model are safe: the first loaded instance wins.
     """
     key = _make_cache_key(
-        cfg.backend, cfg.model, cfg.device, cfg.compute_type or "", str(cfg.data_dir) if cfg.data_dir else None
+        cfg.backend,
+        cfg.model,
+        cfg.openvino_device if cfg.backend == "openvino" else cfg.device,
+        cfg.compute_type or "",
+        str(cfg.data_dir) if cfg.data_dir else None,
     )
     with _MODEL_CACHE_LOCK:
         if key in _MODEL_CACHE:

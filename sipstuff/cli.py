@@ -192,6 +192,12 @@ def _add_stt_args(parser: argparse.ArgumentParser) -> None:
         help="Compute device (default: cpu)",
     )
     parser.add_argument(
+        "--openvino-device",
+        dest="openvino_device",
+        default=None,
+        help="OpenVINO device for --backend openvino, e.g. CPU, GPU, GPU.0, AUTO (default: CPU)",
+    )
+    parser.add_argument(
         "--stt-language", "--language", dest="language", default=None, help="Force language, e.g. 'de', 'en'"
     )
     parser.add_argument(
@@ -422,6 +428,9 @@ def _build_callee_overrides(args: argparse.Namespace) -> dict[str, object]:
     stt_device = getattr(args, "device", None)
     if stt_device is not None:
         overrides["stt_device"] = stt_device
+    openvino_device = getattr(args, "openvino_device", None)
+    if openvino_device is not None:
+        overrides["stt_openvino_device"] = openvino_device
     stt_language = getattr(args, "language", None)
     if stt_language is not None:
         overrides["stt_language"] = stt_language
@@ -519,6 +528,12 @@ def parse_args() -> argparse.Namespace:
     stt_parser.add_argument("--model", "-m", help="Whisper model size or HuggingFace model ID (default: medium)")
     stt_parser.add_argument("--language", "-l", default="de", help="Language code for transcription (default: de)")
     stt_parser.add_argument("--device", choices=["cpu", "cuda", "openvino"], help="Compute device (default: cpu)")
+    stt_parser.add_argument(
+        "--openvino-device",
+        dest="openvino_device",
+        default=None,
+        help="OpenVINO device for --backend openvino, e.g. CPU, GPU, GPU.0, AUTO (default: CPU)",
+    )
     stt_parser.add_argument("--compute-type", dest="compute_type", help="Quantization type (int8/float16/float32)")
     stt_parser.add_argument(
         "--data-dir",
@@ -695,6 +710,12 @@ def parse_args() -> argparse.Namespace:
         choices=["faster-whisper", "openvino"],
         default="faster-whisper",
         help="STT backend engine (default: faster-whisper)",
+    )
+    call_parser.add_argument(
+        "--openvino-device",
+        dest="openvino_device",
+        default=None,
+        help="OpenVINO device for --backend openvino, e.g. CPU, GPU, GPU.0, AUTO (default: CPU)",
     )
     call_parser.add_argument(
         "--stt-model",
@@ -1036,6 +1057,7 @@ def cmd_stt(args: argparse.Namespace) -> int:
             data_dir=args.data_dir,
             vad_filter=not args.no_vad,
             backend=args.backend,
+            openvino_device=args.openvino_device,
         )
     except SttError as exc:
         logger.error(f"STT failed: {exc}")
@@ -1152,6 +1174,7 @@ def cmd_call(args: argparse.Namespace) -> int:
         model=args.stt_model or config.stt.model,
         language=args.stt_language or config.stt.language,
         device=config.stt.device,
+        openvino_device=args.openvino_device or config.stt.openvino_device,
         data_dir=args.stt_data_dir or config.stt.data_dir,
         live_transcribe=args.live_transcribe,
     )
@@ -1232,6 +1255,7 @@ def cmd_call(args: argparse.Namespace) -> int:
                     compute_type=stt_cfg.compute_type,
                     data_dir=stt_cfg.data_dir,
                     backend=stt_cfg.backend,
+                    openvino_device=stt_cfg.openvino_device,
                 )
                 logger.info(f"Transcript: {transcript_text}")
             except SttError as exc:
@@ -1455,6 +1479,7 @@ def cmd_callee_realtime_tts(args: argparse.Namespace) -> int:
                 compute_type=stt_cfg.compute_type,
                 data_dir=stt_cfg.data_dir,
                 backend=stt_cfg.backend,
+                openvino_device=stt_cfg.openvino_device,
             )
             logger.info(f"Transcript: {transcript_text}")
         except SttError as exc:
@@ -1686,6 +1711,7 @@ def cmd_callee_live_transcribe(args: argparse.Namespace) -> int:
                 compute_type=stt_cfg.compute_type,
                 data_dir=stt_cfg.data_dir,
                 backend=stt_cfg.backend,
+                openvino_device=stt_cfg.openvino_device,
             )
             logger.info(f"Transcript: {transcript_text}")
         except SttError as exc:

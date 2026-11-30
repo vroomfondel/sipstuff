@@ -146,8 +146,11 @@ python -m sipstuff.cli stt recording.wav --no-vad
 # CUDA acceleration with large model
 python -m sipstuff.cli stt recording.wav --device cuda --model large-v3
 
-# OpenVINO backend
-python -m sipstuff.cli stt recording.wav --backend openvino --model base
+# OpenVINO backend (model is a Hugging Face ID of an OpenVINO IR export)
+python -m sipstuff.cli stt recording.wav --backend openvino --model OpenVINO/whisper-base-int8-ov
+
+# OpenVINO on an Intel GPU
+python -m sipstuff.cli stt recording.wav --backend openvino --model OpenVINO/whisper-base-int8-ov --openvino-device GPU
 ```
 
 The `--json` flag outputs structured JSON including segment timestamps, audio duration, and language probability:
@@ -171,7 +174,8 @@ The `--json` flag outputs structured JSON including segment timestamps, audio du
 | `--backend`        | STT backend: `faster-whisper` (default) or `openvino`                                     |
 | `--model`, `-m`    | Whisper model size or HuggingFace model ID (default: `medium`)                            |
 | `--language`, `-l` | Language code (default: `de`)                                                             |
-| `--device`         | Compute device: `cpu` or `cuda` (default: `cpu`)                                          |
+| `--device`         | Compute device: `cpu` or `cuda` (default: `cpu`); faster-whisper only                     |
+| `--openvino-device` | OpenVINO device for `--backend openvino`: `CPU` (default), `GPU`, `GPU.0`, `AUTO`        |
 | `--compute-type`   | Quantization: `int8`, `float16`, `float32` (auto-selected by default)                     |
 | `--data-dir`       | Directory for Whisper models (default: `~/.local/share/faster-whisper-models`)            |
 | `--json`           | Output result as JSON with metadata and segment timestamps                                |
@@ -483,6 +487,7 @@ python -m sipstuff.cli callee_realtime-tts \
 | `--stt-model`      | Whisper model size or HuggingFace model ID (default: `base`) |
 | `--stt-live-model` | Separate smaller model for live transcription                |
 | `--stt-device`     | Compute device: `cpu` or `cuda`                              |
+| `--openvino-device` | OpenVINO device: `CPU` (default), `GPU`, `GPU.0`, `AUTO`    |
 | `--stt-language`   | Language code for STT                                        |
 | `--stt-data-dir`   | Whisper model cache directory                                |
 
@@ -544,6 +549,7 @@ python -m sipstuff.cli callee_live-transcribe \
 | `--stt-model`             | Whisper model (default: `base`)                                         |
 | `--stt-live-model`        | Separate smaller model for live transcription                           |
 | `--stt-device`            | Compute device: `cpu` or `cuda`                                         |
+| `--openvino-device`       | OpenVINO device: `CPU` (default), `GPU`, `GPU.0`, `AUTO`                |
 | `--stt-language`          | Language code for STT                                                   |
 | `--stt-data-dir`          | Whisper model cache directory                                           |
 | `--vad-silence-threshold` | RMS silence threshold (default: 0.01)                                   |
@@ -1088,6 +1094,7 @@ All settings can be set via `SIP_` prefixed environment variables:
 | `SIP_STT_MODEL`       | `stt.model`           |
 | `SIP_STT_LANGUAGE`    | `stt.language`        |
 | `SIP_STT_DEVICE`      | `stt.device`          |
+| `SIP_STT_OPENVINO_DEVICE` | `stt.openvino_device` |
 | `SIP_STT_DATA_DIR`    | `stt.data_dir`        |
 | `SIP_LIVE_TRANSCRIBE` | `stt.live_transcribe` |
 
@@ -1207,7 +1214,7 @@ Non-standard formats (stereo, different bit depths/rates) will produce warnings 
 
 Optional build args:
 - `INSTALL_CUDA=true`: installs NVIDIA CUDA runtime libs for faster-whisper GPU inference
-- `INSTALL_OPENVINO=true`: installs `optimum-intel[openvino]` for OpenVINO STT backend (Intel GPU/CPU)
+- `INSTALL_OPENVINO=true`: installs `optimum-intel[openvino]` with CPU-only PyTorch for the OpenVINO STT backend. On amd64 it also installs the Intel OpenCL runtime (legacy release for Gen8–Gen11 graphics, current release for Gen12+), so `--openvino-device GPU` works when the container gets `/dev/dri/renderD*` and the host's `render` group as a supplemental group. arm64 images are CPU-only.
 
 ```bash
 # Standard build

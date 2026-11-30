@@ -228,6 +228,7 @@ Key environment variables:
 | `SIP_STT_MODEL` | Whisper model size |
 | `SIP_STT_LANGUAGE` | Language code for STT |
 | `SIP_STT_DEVICE` | Compute device: `cpu` or `cuda` |
+| `SIP_STT_OPENVINO_DEVICE` | OpenVINO device for the `openvino` backend: `CPU` (default), `GPU`, `GPU.0`, `AUTO` |
 | `SIP_STT_DATA_DIR` | Whisper model cache directory |
 | `SIP_VAD_SILENCE_THRESHOLD` | RMS silence threshold |
 | `SIP_VAD_SILENCE_TRIGGER` | Seconds of silence to trigger chunk boundary |

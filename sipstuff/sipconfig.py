@@ -358,6 +358,7 @@ class SttConfig(BaseModel):
     model: str = Field(default="base", description="Whisper model size")
     language: str | None = Field(default=None, description="Language code for transcription")
     device: Literal["cpu", "cuda", "openvino"] = Field(default="cpu", description="Compute device")
+    openvino_device: str = Field(default="CPU", description="OpenVINO device name (CPU, GPU, GPU.0, AUTO)")
     compute_type: str | None = Field(default=None, description="Quantization type")
     data_dir: str | None = Field(default=None, description="Model cache directory (None = backend default)")
     live_transcribe: bool = Field(default=False, description="Enable live STT during call")
@@ -597,6 +598,7 @@ class SipEndpointConfig(BaseModel):
             "SIP_STT_MODEL": ("stt", "model"),
             "SIP_STT_LANGUAGE": ("stt", "language"),
             "SIP_STT_DEVICE": ("stt", "device"),
+            "SIP_STT_OPENVINO_DEVICE": ("stt", "openvino_device"),
             "SIP_VAD_SILENCE_THRESHOLD": ("vad", "silence_threshold"),
             "SIP_VAD_SILENCE_TRIGGER": ("vad", "silence_trigger"),
             "SIP_VAD_MAX_CHUNK": ("vad", "max_chunk"),
@@ -606,6 +608,7 @@ class SipEndpointConfig(BaseModel):
             "SIP_STT_LIVE_MODEL": ("stt_live", "model"),
             "SIP_STT_LIVE_BACKEND": ("stt_live", "backend"),
             "SIP_STT_LIVE_DEVICE": ("stt_live", "device"),
+            "SIP_STT_LIVE_OPENVINO_DEVICE": ("stt_live", "openvino_device"),
             "SIP_STT_LIVE_LANGUAGE": ("stt_live", "language"),
             "SIP_STT_LIVE_DATA_DIR": ("stt_live", "data_dir"),
             "SIP_TTS_ENGINE": ("tts", "engine"),
@@ -678,6 +681,8 @@ class SipEndpointConfig(BaseModel):
                     data.setdefault("stt", {})["backend"] = val
                 elif key == "stt_device":
                     data.setdefault("stt", {})["device"] = val
+                elif key == "stt_openvino_device":
+                    data.setdefault("stt", {})["openvino_device"] = val
                 elif key == "stt_language":
                     data.setdefault("stt", {})["language"] = val
                 elif key == "stt_live_model":
@@ -686,6 +691,8 @@ class SipEndpointConfig(BaseModel):
                     data.setdefault("stt_live", {})["backend"] = val
                 elif key == "stt_live_device":
                     data.setdefault("stt_live", {})["device"] = val
+                elif key == "stt_live_openvino_device":
+                    data.setdefault("stt_live", {})["openvino_device"] = val
                 elif key == "stt_live_language":
                     data.setdefault("stt_live", {})["language"] = val
                 elif key == "stt_live_data_dir":

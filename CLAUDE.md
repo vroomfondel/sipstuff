@@ -110,7 +110,7 @@ Default engine is Phonon (`ptts` ≥0.8, Rust extension, 24 kHz, no PyTorch), de
 
 Optional build args:
 - `INSTALL_CUDA=true`: installs NVIDIA CUDA runtime libs for faster-whisper GPU inference
-- `INSTALL_OPENVINO=true`: installs `optimum-intel[openvino]` for OpenVINO STT backend (Intel GPU/CPU)
+- `INSTALL_OPENVINO=true`: installs `optimum-intel[openvino]` plus CPU-only PyTorch (optimum-intel imports torch) and, on amd64, the Intel OpenCL runtime for the OpenVINO GPU plugin. Device is chosen via `SttConfig.openvino_device` / `--openvino-device` (`CPU` default)
 
 ## CI Pipeline (GitHub Actions)
 
