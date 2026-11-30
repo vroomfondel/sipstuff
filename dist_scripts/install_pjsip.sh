@@ -6,7 +6,7 @@
 set -euo pipefail
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
-PJSIP_VERSION="${PJSIP_VERSION:-2.16}"
+PJSIP_VERSION="${PJSIP_VERSION:-2.18}"
 PYTHON="${PYTHON:-python3.14}"
 BUILD_DIR="/tmp/pjsip-build"
 INSTALL_TARGET=""  # set by --system / --venv / --venv-all
@@ -58,7 +58,7 @@ INSTALL TARGETS (required — pick one)
         the selected Python interpreter via "sudo <python> setup.py install".
         The Python files end up in e.g.:
 
-            /usr/lib/python3.14/site-packages/pjsua2-2.16-….egg/
+            /usr/lib/python3.14/site-packages/pjsua2-2.18-….egg/
 
         This means any Python script using that interpreter can
         "import pjsua2" without a virtualenv.
@@ -77,7 +77,7 @@ INSTALL TARGETS (required — pick one)
         Install the Python bindings into the currently active virtualenv.
         The script checks that VIRTUAL_ENV is set. The Python files end up in:
 
-            $VIRTUAL_ENV/lib/pythonX.Y/site-packages/pjsua2-2.16-….egg/
+            $VIRTUAL_ENV/lib/pythonX.Y/site-packages/pjsua2-2.18-….egg/
 
         This means "import pjsua2" works only when the venv is activated.
         The system Python will NOT see pjsua2.
@@ -106,7 +106,7 @@ INSTALL TARGETS (required — pick one)
 
         The Python bindings end up in:
 
-            $VIRTUAL_ENV/lib/pythonX.Y/site-packages/pjsua2-2.16-….egg/
+            $VIRTUAL_ENV/lib/pythonX.Y/site-packages/pjsua2-2.18-….egg/
 
         Because the C libraries are NOT in a system path, the dynamic linker
         cannot find them by default. This script automatically patches the
@@ -143,7 +143,7 @@ PYTHON VERSION
         python --version         # venv python (if activated)
 
 PJSIP VERSION
-    Default: 2.16. Override with:
+    Default: 2.18. Override with:
 
         PJSIP_VERSION=2.14.1 ./install_pjsip.sh --system
 
@@ -152,7 +152,7 @@ PJSIP VERSION
 
 ENVIRONMENT VARIABLES
     PYTHON          Python interpreter to use          (default: python3.14)
-    PJSIP_VERSION   PJSIP release tag to build         (default: 2.16)
+    PJSIP_VERSION   PJSIP release tag to build         (default: 2.18)
     BUILD_DIR       Temporary build directory           (default: /tmp/pjsip-build)
 
 BUILD PREREQUISITES (Debian/Ubuntu)

@@ -32,7 +32,7 @@ PJSIP with Python bindings (`pjsua2`) must be installed. The main project Docker
 sudo apt install build-essential python3-dev swig \
     libasound2-dev libssl-dev libopus-dev wget
 
-# Build and install PJSIP (default: 2.16)
+# Build and install PJSIP (default: 2.18)
 ./dist_scripts/install_pjsip.sh
 
 # Or specify a version
@@ -1198,7 +1198,7 @@ Non-standard formats (stereo, different bit depths/rates) will produce warnings 
 ![Audio device enumeration (sounddevice input/output devices)](https://raw.githubusercontent.com/vroomfondel/sipstuff/main/Bildschirmfoto_2026-02-22_12-08-06.png)
 | `cli.py` | CLI entry point with six subcommands |
 | `example_config.yaml` | Sample configuration file |
-| `dist_scripts/install_pjsip.sh` | Build script for PJSIP with Python bindings (default: 2.16) |
+| `dist_scripts/install_pjsip.sh` | Build script for PJSIP with Python bindings (default: 2.18) |
 
 ## Dockerfile (Two-Stage Build)
 

@@ -1,6 +1,6 @@
 ARG python_version=3.14
 ARG debian_version=slim-trixie
-ARG pjsip_version=2.17
+ARG pjsip_version=2.18
 ARG portaudio_ref=1ca0eeedb678c3cca80f3306c474d69a7a4b5278
 
 # ─── Stage 1: Build PJSIP with Python bindings ─────────────────────────────
