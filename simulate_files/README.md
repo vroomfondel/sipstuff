@@ -25,9 +25,9 @@ the locally built `xomoxcc/sipstuff:latest` image (`make build`).
 | Variant          | Image Tag                                                              |
 |------------------|------------------------------------------------------------------------|
 | Standard (CPU)   | `xomoxcc/sipstuff:latest`                                              |
-| CUDA             | `xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-cuda-noopenvino` |
-| OpenVINO         | `xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-nocuda-openvino` |
-| CUDA + OpenVINO  | `xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-cuda-openvino`   |
+| CUDA             | `xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-cuda-noopenvino` |
+| OpenVINO         | `xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-nocuda-openvino` |
+| CUDA + OpenVINO  | `xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-cuda-openvino`   |
 
 ## Standalone Scripts
 

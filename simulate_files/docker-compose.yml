@@ -28,9 +28,9 @@ services:
 
   pjsip-autoanswer-transcribe:
     image: xomoxcc/sipstuff:latest
-    # CUDA:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-cuda-noopenvino
-    # OpenVINO: xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-nocuda-openvino
-    # Both:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-cuda-openvino
+    # CUDA:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-cuda-noopenvino
+    # OpenVINO: xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-nocuda-openvino
+    # Both:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-cuda-openvino
     container_name: pjsip-stack-autoanswer-transcribe
     network_mode: host
     restart: on-failure
@@ -82,9 +82,9 @@ services:
 
   pjsip-autoanswer:
     image: xomoxcc/sipstuff:latest
-    # CUDA:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-cuda-noopenvino
-    # OpenVINO: xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-nocuda-openvino
-    # Both:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-cuda-openvino
+    # CUDA:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-cuda-noopenvino
+    # OpenVINO: xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-nocuda-openvino
+    # Both:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-cuda-openvino
     container_name: pjsip-stack-autoanswer
     network_mode: host
     restart: on-failure
@@ -128,9 +128,9 @@ services:
 
   pjsip-realtime-tts:
     image: xomoxcc/sipstuff:latest
-    # CUDA:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-cuda-noopenvino
-    # OpenVINO: xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-nocuda-openvino
-    # Both:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-cuda-openvino
+    # CUDA:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-cuda-noopenvino
+    # OpenVINO: xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-nocuda-openvino
+    # Both:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-cuda-openvino
     container_name: pjsip-stack-realtime-tts
     network_mode: host
     restart: on-failure

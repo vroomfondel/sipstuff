@@ -61,7 +61,7 @@ jobs:
           BUILDTIME=$(TZ='Europe/Berlin' date +'%Y-%m-%d %H:%M:%S %Z')
           PYTHON_VERSION=3.14
           DEBIAN_VERSION=slim-trixie
-          PJSIP_VERSION=2.16
+          PJSIP_VERSION=2.18
           INSTALL_CUDA=${{ matrix.install_cuda }}
           INSTALL_OPENVINO=${{ matrix.install_openvino }}
 

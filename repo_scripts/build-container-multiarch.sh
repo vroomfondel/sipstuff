@@ -11,9 +11,8 @@ DOCKER_CONFIG_OVERRIDE="${DOCKER_CONFIG_OVERRIDE:-}"
 readonly PODMAN_VM_INIT_DISK_SIZE=100
 readonly PYTHON_VERSION=3.14
 readonly DEBIAN_VERSION=slim-trixie
-# PJSIP_VERSION env var overrides auto-detection of the newest X.Y[.Z] tag
-# (git ls-remote: no GitHub API rate limit, proper version sort)
-pjsip_version="${PJSIP_VERSION:-$(git ls-remote --tags --refs --sort=-v:refname https://github.com/pjsip/pjproject.git '[0-9]*' | sed -n '1s|.*refs/tags/||p')}"
+# pinned; raise deliberately (2.18 changed the SWIG MediaFrame.buf typemap)
+pjsip_version="${PJSIP_VERSION:-2.18}"
 if [[ ! "${pjsip_version}" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
   echo "ERROR: could not determine pjsip version (got '${pjsip_version}')" >&2
   exit 1

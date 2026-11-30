@@ -28,7 +28,7 @@ if "$USE_CUDA" || "$USE_OPENVINO" ; then
   sipstuff_image="xomoxcc/sipstuff:latest"
   PYTHON_VERSION=3.14
   DEBIAN_VERSION=slim-trixie
-  PJSIP_VERSION=2.16
+  PJSIP_VERSION=2.18
   sipstuff_image="xomoxcc/sipstuff:python-${PYTHON_VERSION}-${DEBIAN_VERSION}-pjsip_${PJSIP_VERSION}-nocuda-noopenvino"
 fi
 

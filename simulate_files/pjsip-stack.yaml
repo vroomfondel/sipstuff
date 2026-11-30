@@ -75,9 +75,9 @@ spec:
     # ---- PJSIP Autoanswer + TTS + Transcription -----------------
     - name: pjsip-autoanswer-transcribe
       image: xomoxcc/sipstuff:latest
-      # CUDA:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-cuda-noopenvino
-      # OpenVINO: xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-nocuda-openvino
-      # Both:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-cuda-openvino
+      # CUDA:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-cuda-noopenvino
+      # OpenVINO: xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-nocuda-openvino
+      # Both:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-cuda-openvino
       restartPolicy: Always
       # --- GPU: uncomment ONE of the following sections ---
       # CUDA:
@@ -162,9 +162,9 @@ spec:
     # ---- PJSIP Autoanswer (TTS only) ------------------------------
     - name: pjsip-autoanswer
       image: xomoxcc/sipstuff:latest
-      # CUDA:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-cuda-noopenvino
-      # OpenVINO: xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-nocuda-openvino
-      # Both:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-cuda-openvino
+      # CUDA:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-cuda-noopenvino
+      # OpenVINO: xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-nocuda-openvino
+      # Both:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-cuda-openvino
       restartPolicy: Always
       # --- GPU: uncomment ONE of the following sections ---
       # CUDA:
@@ -230,9 +230,9 @@ spec:
     # ---- PJSIP Realtime TTS ----------------------------------------
     - name: pjsip-realtime-tts
       image: xomoxcc/sipstuff:latest
-      # CUDA:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-cuda-noopenvino
-      # OpenVINO: xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-nocuda-openvino
-      # Both:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.16-cuda-openvino
+      # CUDA:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-cuda-noopenvino
+      # OpenVINO: xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-nocuda-openvino
+      # Both:    xomoxcc/sipstuff:python-3.14-slim-trixie-pjsip_2.18-cuda-openvino
       restartPolicy: Always
       # --- GPU: uncomment ONE of the following sections ---
       # CUDA:
