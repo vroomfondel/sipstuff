@@ -138,3 +138,19 @@ def test_flat_tts_keys_apply_when_call_is_nested() -> None:
     )
     assert cfg.tts.engine == "piper"
     assert cfg.call.timeout == 5
+
+
+@pytest.mark.parametrize("cls", [SipCallerConfig, SipCalleeConfig])
+def test_stt_live_inherits_data_dir(cls: type[SipCallerConfig] | type[SipCalleeConfig]) -> None:
+    cfg = cls.from_config(
+        overrides={
+            "server": "p",
+            "user": "u",
+            "password": "p",
+            "stt_data_dir": "/whisper",
+            "stt_live_model": "base",
+        }
+    )
+    assert cfg.stt_live is not None
+    assert cfg.stt_live.model == "base"
+    assert cfg.stt_live.data_dir == "/whisper"

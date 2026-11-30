@@ -817,6 +817,8 @@ class SipCallerConfig(SipEndpointConfig):
         """
         if self.stt_live is None:
             self.stt_live = self.stt.model_copy()
+        elif self.stt_live.data_dir is None and self.stt.data_dir is not None:
+            self.stt_live = self.stt_live.model_copy(update={"data_dir": self.stt.data_dir})
         return self
 
 
@@ -895,6 +897,8 @@ class SipCalleeConfig(SipEndpointConfig):
         """
         if self.stt_live is None:
             self.stt_live = self.stt.model_copy()
+        elif self.stt_live.data_dir is None and self.stt.data_dir is not None:
+            self.stt_live = self.stt_live.model_copy(update={"data_dir": self.stt.data_dir})
         return self
 
     @classmethod

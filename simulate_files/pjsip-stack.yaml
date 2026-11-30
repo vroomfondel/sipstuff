@@ -27,10 +27,12 @@ spec:
       command: ["sh", "-c"]
       args:
         - >-
-          HF_HUB_OFFLINE=1 sipstuff-cli tts "Test" -o /tmp/t.wav --tts-engine phonon
-          || sipstuff-cli tts "Test" -o /tmp/t.wav --tts-engine phonon
+          sipstuff-cli tts "Test" -o /tmp/t.wav --tts-engine phonon
           || echo "Phonon-Modell nicht verfuegbar, Piper-Fallback bleibt aktiv"
       env:
+        # root (fuer Schreibrechte im hostPath) findet die Pakete nur ueber das Home von pythonuser
+        - name: HOME
+          value: /home/pythonuser
         - name: HF_HOME
           value: /hf-cache
         - name: HF_TOKEN
@@ -265,6 +267,8 @@ spec:
         - /piper-models
         - --tts-text
         - "Willkommen! Sie sind mit dem Echtzeit-TTS-Client verbunden."
+        - --wav-dir
+        - /tmp
         - --answer-delay
         - "1.0"
         - --interactive

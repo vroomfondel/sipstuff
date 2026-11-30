@@ -673,7 +673,7 @@ Notes:
 
 ### Running Phonon offline (no token at runtime)
 
-`HF_TOKEN` is only needed to download the gated model. Once the model and the voice are in the Hugging Face cache, set `HF_HUB_OFFLINE=1` and the container needs neither the token nor network access to Hugging Face. Without `HF_HUB_OFFLINE=1`, `ptts` checks the repository online on every load, which fails for the gated model when no token is set (and then falls back to Piper).
+`HF_TOKEN` is only needed to download the gated model. sipstuff always tries the local Hugging Face cache first, so once the model and the voice are cached, no token and no network access to Hugging Face are needed. Only a cache miss goes online. Set `HF_HUB_OFFLINE=1` to rule that out as well: a missing model then fails immediately and Piper takes over, instead of waiting on an unreachable Hugging Face.
 
 Download once, with the token:
 
@@ -699,7 +699,7 @@ podman run --network=host -it --rm --userns=keep-id:uid=1200,gid=1201 \
 
 Alternatively point `--phonon-model` / `SIP_TTS_PHONON_MODEL` at a local checkpoint directory; local paths never download anything.
 
-In Kubernetes, an init container can fill a persistent cache so that only it sees the token. It first tries the cache offline, downloads if needed, and never blocks the pod (Piper stays as fallback):
+In Kubernetes, an init container can fill a persistent cache so that only it sees the token. It downloads only when the model is not cached yet and never blocks the pod (Piper stays as fallback):
 
 ```yaml
 spec:
@@ -709,8 +709,7 @@ spec:
       command: ["sh", "-c"]
       args:
         - >-
-          HF_HUB_OFFLINE=1 sipstuff-cli tts "Test" -o /tmp/t.wav --tts-engine phonon
-          || sipstuff-cli tts "Test" -o /tmp/t.wav --tts-engine phonon
+          sipstuff-cli tts "Test" -o /tmp/t.wav --tts-engine phonon
           || echo "Phonon model not available, Piper fallback stays active"
       env:
         - name: HF_HOME

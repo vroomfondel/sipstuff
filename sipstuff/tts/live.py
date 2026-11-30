@@ -193,6 +193,15 @@ PiperTTSProducer = LiveTTSProducer
 # ============================================================
 
 
+def _frame_buf(data: bytes) -> "pj.ByteVector | bytes":
+    # pjsip >= 2.18 SWIG bindings reject bytes for MediaFrame.buf
+    if not hasattr(pj.ByteVector, "assign_from_bytes"):
+        return data
+    vec = pj.ByteVector()
+    vec.assign_from_bytes(data)
+    return vec
+
+
 class TTSMediaPort(pj.AudioMediaPort):  # type: ignore[misc]
     """PJSUA2 AudioMediaPort consumer that drains PCM chunks from a queue.
 
@@ -213,7 +222,7 @@ class TTSMediaPort(pj.AudioMediaPort):  # type: ignore[misc]
         if PJSUA2_AVAILABLE:
             pj.AudioMediaPort.__init__(self)
         self.audio_queue = audio_queue
-        self._silence = b"\x00" * (SAMPLES_PER_FRAME * num_frames_silence)  # 16-bit Stille
+        self._silence = _frame_buf(b"\x00" * (SAMPLES_PER_FRAME * num_frames_silence))
 
     def onFrameRequested(self, frame: "pj.MediaFrame") -> None:  # noqa: N802
         """Supply the next audio frame to PJSIP.
@@ -227,20 +236,10 @@ class TTSMediaPort(pj.AudioMediaPort):  # type: ignore[misc]
         """
         try:
             chunk = self.audio_queue.get_nowait()
-
-            if chunk == b"__EOS__":
-                # End-of-Speech: Stille senden
-                frame.type = pj.PJMEDIA_FRAME_TYPE_AUDIO
-                frame.buf = self._silence
-                return
-
-            frame.type = pj.PJMEDIA_FRAME_TYPE_AUDIO
-            frame.buf = chunk
-
         except Empty:
-            # Queue leer -> Stille senden
-            frame.type = pj.PJMEDIA_FRAME_TYPE_AUDIO
-            frame.buf = self._silence
+            chunk = b"__EOS__"
+        frame.type = pj.PJMEDIA_FRAME_TYPE_AUDIO
+        frame.buf = self._silence if chunk == b"__EOS__" else _frame_buf(chunk)
 
     def onFrameReceived(self, frame: "pj.MediaFrame") -> None:  # noqa: N802
         """Handle an inbound audio frame from the remote end.

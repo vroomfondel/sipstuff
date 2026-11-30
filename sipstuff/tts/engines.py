@@ -12,6 +12,8 @@ PIPER_DATA_DIR = Path(os.getenv("PIPER_DATA_DIR", Path.home() / ".local" / "shar
 
 AudioArray = npt.NDArray[np.float32]
 
+_HF_ENV_LOCK = threading.Lock()
+
 
 class TtsError(Exception):
     """Raised when TTS generation fails."""
@@ -41,14 +43,27 @@ class PhononEngine:
             import ptts
         except ImportError as exc:
             raise TtsError(f"Phonon TTS package 'ptts' not available: {exc}") from exc
+        log = logger.bind(classname="PhononEngine")
         try:
-            self._tts = ptts.TTS(lang=lang, model=model, voice=voice, seed=1)
+            with _HF_ENV_LOCK:
+                if model.startswith("hf://") and not os.environ.get("HF_HUB_OFFLINE"):
+                    os.environ["HF_HUB_OFFLINE"] = "1"
+                    try:
+                        self._tts = ptts.TTS(lang=lang, model=model, voice=voice, seed=1)
+                    except Exception:
+                        del os.environ["HF_HUB_OFFLINE"]
+                        log.info(f"Phonon model '{model}' not in local cache — fetching from Hugging Face")
+                        self._tts = ptts.TTS(lang=lang, model=model, voice=voice, seed=1)
+                    finally:
+                        os.environ.pop("HF_HUB_OFFLINE", None)
+                else:
+                    self._tts = ptts.TTS(lang=lang, model=model, voice=voice, seed=1)
         except Exception as exc:
             raise TtsError(f"Failed to load Phonon model '{model}': {exc}") from exc
         self._lock = threading.Lock()
         self._rate = int(self._tts.sample_rate)
         self.description = f"phonon {model} voice={voice or 'default'}"
-        logger.bind(classname="PhononEngine").info(f"Phonon TTS loaded: {self.description} ({self._rate} Hz)")
+        log.info(f"Phonon TTS loaded: {self.description} ({self._rate} Hz)")
 
     def synth(self, text: str) -> tuple[AudioArray, int]:
         try:
