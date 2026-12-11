@@ -46,7 +46,7 @@ Optional extras (installable via `pip install sipstuff[extra]`):
 - **`openvino`** — Intel OpenVINO backend for STT (`optimum-intel[openvino]`)
 - **`training`** — Voice training utilities (`pynput`, `PySide6`)
 
-For TTS support: `ptts` (≥0.8, Phonon, default engine, no PyTorch) and `piper-tts` (Piper, fallback engine) are included as dependencies and work directly with Python 3.14.
+For TTS support: `ptts` (≥0.8.5, Phonon, default engine, no PyTorch) and `piper-tts` (Piper, fallback engine) are included as dependencies and work directly with Python 3.14.
 
 > **Behaviour change — new default TTS engine.** TTS now uses [Phonon](https://github.com/gradium-ai/xn-ptts) (`ptts`, by Gradium) by default, with German model `hf://gradium/phonon-40m-de` and voice `Anton`. [Piper](https://github.com/rhasspy/piper) is only used as a fallback (`--tts-engine auto`) or when selected explicitly. Existing setups that only set a Piper model (e.g. an English one) must now set `--tts-engine piper` / `SIP_TTS_ENGINE=piper`, or configure the Phonon model/voice/language.
 >
@@ -1235,7 +1235,7 @@ Non-standard formats (stereo, different bit depths/rates) will produce warnings 
 | `training/`         | Voice training utilities: `record_dataset.py`, `record_gui.py` (standalone, not in CLI) — see [training README](https://github.com/vroomfondel/sipstuff/blob/main/sipstuff/training/README.md)                                              |
 
 ![Audio device enumeration (sounddevice input/output devices)](https://raw.githubusercontent.com/vroomfondel/sipstuff/main/Bildschirmfoto_2026-02-22_12-08-06.png)
-| `cli.py` | CLI entry point with six subcommands |
+| `cli.py` | CLI entry point with seven subcommands |
 | `example_config.yaml` | Sample configuration file |
 | `dist_scripts/install_pjsip.sh` | Build script for PJSIP with Python bindings (default: 2.18) |
 

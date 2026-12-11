@@ -65,7 +65,7 @@ docker run --network=host --rm \
 
 ## CLI Subcommands
 
-The image provides six subcommands via `python3 -m sipstuff.cli`:
+The image provides seven subcommands via `python3 -m sipstuff.cli`:
 
 | Subcommand | Description |
 |---|---|
@@ -75,6 +75,7 @@ The image provides six subcommands via `python3 -m sipstuff.cli`:
 | `callee_autoanswer` | Auto-answer incoming calls with optional WAV/TTS playback |
 | `callee_realtime-tts` | Answer incoming calls with live TTS, STT, recording, VAD, and audio streaming |
 | `callee_live-transcribe` | Answer incoming calls and transcribe remote audio in real-time |
+| `wyoming-tts` | Serve the TTS engine to Home Assistant over the Wyoming protocol (no SIP server needed) |
 
 
 ## Docker / Podman Examples
@@ -138,6 +139,20 @@ docker run --network=host --rm \
     --text "Server nicht erreichbar!" \
     --tts-engine piper --tts-data-dir /data/piper --tts-sample-rate 8000 -v
 ```
+
+### Wyoming TTS for Home Assistant
+
+Serves Phonon (Piper as fallback) over the [Wyoming protocol](https://github.com/OHF-Voice/wyoming) on port 10200, with sentence-wise streaming. In Home Assistant add the integration "Wyoming Protocol" with the host and port 10200. The model is loaded before the port opens, so a TCP probe on the port works as readiness check.
+
+```bash
+docker run --rm -p 10200:10200 \
+    -e HF_HUB_OFFLINE=1 \
+    -v ~/.cache/huggingface:/home/pythonuser/.cache/huggingface:ro \
+    xomoxcc/sipstuff:latest \
+    python3 -m sipstuff.cli wyoming-tts --tts-engine phonon
+```
+
+With `HF_HUB_OFFLINE=1` the model must already be in the mounted cache; no token is needed then. `phonon-40m-de` is CC BY-NC 4.0 (non-commercial).
 
 ### Connection via environment variables
 
@@ -220,6 +235,8 @@ Key environment variables:
 | `SIP_TTS_PHONON_MODEL` | Phonon model (default: `hf://gradium/phonon-40m-de`) |
 | `SIP_TTS_PHONON_VOICE` | Phonon voice (default: `Anton`) |
 | `SIP_TTS_PHONON_LANG` | Phonon text-normalisation language (default: `de`) |
+| `SIP_TTS_PHONON_VOICE_CATALOG` | Phonon voice catalog: `hf://owner/name[@rev]`, `voices.jsonl` or a folder holding it (default: the revision pinned by `ptts`; offline, a cached snapshot is used) |
+| `SIP_WYOMING_URI` | Listen URI of `wyoming-tts` (default: `tcp://0.0.0.0:10200`) |
 | `HF_TOKEN` | Hugging Face token (only needed to download the gated German Phonon model) |
 | `HF_HUB_OFFLINE` | Set to `1` to load Phonon models from a mounted Hugging Face cache only (no token, no network at runtime) |
 | `SIP_TTS_CUDA` | Use CUDA GPU acceleration (Piper only) |
