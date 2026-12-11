@@ -691,9 +691,7 @@ class SipCalleeCall(SipCall):
         """
         super().onCallState(prm)
         ci = self.getInfo()
-        self._log.info(
-            f"Call-Status: {ci.stateText}  |  " f"Remote: {ci.remoteUri}  |  " f"Dauer: {ci.connectDuration.sec}s"
-        )
+        self._log.info(f"Call-Status: {ci.stateText}  |  Remote: {ci.remoteUri}  |  Dauer: {ci.connectDuration.sec}s")
         if ci.state == pj.PJSIP_INV_STATE_DISCONNECTED:
             self._log.info("Anruf beendet.")
             self.on_disconnected()

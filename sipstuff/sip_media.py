@@ -59,7 +59,7 @@ def validate_audio_device(audio_device: int | str | None) -> int | str | None:
         logger.info(f"Using audio output device: [{audio_device}] {info['name']}")
         return audio_device
     except Exception as exc:
-        raise ValueError(f"Audio device {audio_device!r} not found: {exc}\n" f"Available devices:\n{devices}") from exc
+        raise ValueError(f"Audio device {audio_device!r} not found: {exc}\nAvailable devices:\n{devices}") from exc
 
 
 if TYPE_CHECKING:

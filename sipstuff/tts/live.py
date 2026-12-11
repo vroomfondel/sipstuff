@@ -313,7 +313,7 @@ def interactive_console(tts_producer: LiveTTSProducer) -> None:
         while True:
             try:
                 text = input(prompt).strip()
-            except (EOFError, KeyboardInterrupt):
+            except EOFError, KeyboardInterrupt:
                 break
 
             if text.lower() in ("quit", "exit", "q"):

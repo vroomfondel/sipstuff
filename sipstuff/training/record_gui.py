@@ -201,7 +201,7 @@ class PlayThread(QThread):
             ):
                 while self._running:
                     self.msleep(10)
-        except (sd.CallbackAbort, sd.CallbackStop):
+        except sd.CallbackAbort, sd.CallbackStop:
             pass
 
         self.playback_finished.emit()
@@ -644,7 +644,7 @@ class RecorderWindow(QMainWindow):
         font.setPointSize(16)
         self.sentence_label.setFont(font)
         self.sentence_label.setStyleSheet(
-            "QLabel { color: #ffcc00; padding: 12px; " "background-color: #1a1a2e; border-radius: 8px; }"
+            "QLabel { color: #ffcc00; padding: 12px; background-color: #1a1a2e; border-radius: 8px; }"
         )
         sentence_layout.addWidget(self.sentence_label)
 

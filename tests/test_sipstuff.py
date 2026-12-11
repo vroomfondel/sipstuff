@@ -267,9 +267,7 @@ class TestLoadConfig:
 
     def test_public_address_from_yaml(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "sip.yaml"
-        yaml_file.write_text(
-            "sip:\n  server: pbx\n  user: u\n  password: p\n" "nat:\n  public_address: '192.168.1.50'\n"
-        )
+        yaml_file.write_text("sip:\n  server: pbx\n  user: u\n  password: p\nnat:\n  public_address: '192.168.1.50'\n")
         cfg = SipCallerConfig.from_config(config_path=yaml_file)
         assert cfg.nat.public_address == "192.168.1.50"
 

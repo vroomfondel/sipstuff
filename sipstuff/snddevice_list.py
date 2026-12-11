@@ -67,7 +67,7 @@ def check_portaudio_pulse_support() -> bool | None:
             else:
                 return None
         return "libpulse" in result.stdout
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+    except FileNotFoundError, subprocess.TimeoutExpired:
         return None
 
 
