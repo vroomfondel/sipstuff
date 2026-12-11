@@ -12,7 +12,7 @@ sounddevice
 # pjsua2
 
 ptts>=0.8
-piper-tts>=1.8.0
+piper-tts>=1.9.0
 
 # Optional CUDA runtime libs for piper-tts (x86_64 only)
 # onnxruntime-gpu

@@ -50,7 +50,7 @@ dependencies = [
     'numpy',
     'faster-whisper',
     'ptts>=0.8',
-    'piper-tts>=1.8.0'
+    'piper-tts>=1.9.0'
 ]
 
 [project.optional-dependencies]
@@ -112,7 +112,7 @@ module = ["cv2", "numpy", "pytesseract", "soundfile", "sounddevice"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["piper", "pynput"]
+module = ["piper", "piper.*", "pynput"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
