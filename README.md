@@ -62,6 +62,7 @@ TTS engine selection (available on `tts`, `call`, `callee_autoanswer`, `callee_r
 | `--phonon-model` | `SIP_TTS_PHONON_MODEL` | Phonon model (default: `hf://gradium/phonon-40m-de`) |
 | `--phonon-voice` | `SIP_TTS_PHONON_VOICE` | Phonon voice (default: `Anton`) |
 | `--phonon-lang` | `SIP_TTS_PHONON_LANG` | Text-normalisation language (default: `de`) |
+| `--phonon-voice-catalog` | `SIP_TTS_PHONON_VOICE_CATALOG` | Voice catalog: `hf://owner/name[@rev]`, `voices.jsonl` or a folder holding it (default: the revision pinned by the installed `ptts`) |
 
 For STT support: `pip install faster-whisper` (optional, only needed for transcription). Whisper models are auto-downloaded on first use (~1.5 GB for the `medium` model).
 
@@ -1055,6 +1056,7 @@ All settings can be set via `SIP_` prefixed environment variables:
 | `SIP_TTS_PHONON_MODEL`  | `tts.phonon_model`                          |
 | `SIP_TTS_PHONON_VOICE`  | `tts.phonon_voice`                          |
 | `SIP_TTS_PHONON_LANG`   | `tts.phonon_lang`                           |
+| `SIP_TTS_PHONON_VOICE_CATALOG` | `tts.phonon_voice_catalog`           |
 | `SIP_TTS_MODEL`         | `tts.model` (Piper)                         |
 | `SIP_TTS_SAMPLE_RATE`   | `tts.sample_rate`                           |
 | `SIP_TTS_CUDA`          | `tts.use_cuda` (Piper only)                 |

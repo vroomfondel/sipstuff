@@ -112,6 +112,7 @@ _FLAT_TTS_KEYS: dict[str, str] = {
     "phonon_model": "phonon_model",
     "phonon_voice": "phonon_voice",
     "phonon_lang": "phonon_lang",
+    "phonon_voice_catalog": "phonon_voice_catalog",
 }
 
 
@@ -124,6 +125,7 @@ class TtsConfig(BaseModel):
         phonon_model: Phonon model (``hf://owner/name``, local directory or config.json).
         phonon_voice: Phonon voice name (None = model default).
         phonon_lang: Phonon text-normalisation language (e.g. ``"de"``, ``"en"``).
+        phonon_voice_catalog: Voice catalog (``hf://owner/name[@rev]``, voices.jsonl or folder); None = ptts default.
         model: Piper voice model name (auto-downloaded on first use). Piper only.
         sample_rate: Resample TTS output to this rate in Hz.
             0 keeps the native engine rate.  Use 8000 for
@@ -138,6 +140,7 @@ class TtsConfig(BaseModel):
     phonon_model: str = Field(default="hf://gradium/phonon-40m-de", description="Phonon model (hf://owner/name)")
     phonon_voice: str | None = Field(default="Anton", description="Phonon voice name (None = model default)")
     phonon_lang: str = Field(default="de", description="Phonon text-normalisation language")
+    phonon_voice_catalog: str | None = Field(default=None, description="Phonon voice catalog (None = ptts default)")
     model: str = Field(default="de_DE-thorsten-high", description="Piper voice model name (Piper only)")
     sample_rate: int = Field(default=0, ge=0, le=48000, description="Resample to this rate (0 = keep native)")
     data_dir: str | None = Field(default=None, description="Piper voice model directory (Piper only; None = default)")
@@ -615,6 +618,7 @@ class SipEndpointConfig(BaseModel):
             "SIP_TTS_PHONON_MODEL": ("tts", "phonon_model"),
             "SIP_TTS_PHONON_VOICE": ("tts", "phonon_voice"),
             "SIP_TTS_PHONON_LANG": ("tts", "phonon_lang"),
+            "SIP_TTS_PHONON_VOICE_CATALOG": ("tts", "phonon_voice_catalog"),
             "SIP_TTS_CUDA": ("tts", "use_cuda"),
             "SIP_TTS_DATA_DIR": ("tts", "data_dir"),
             "SIP_AUTO_ANSWER": ("callee", "auto_answer"),

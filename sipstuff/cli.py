@@ -312,6 +312,12 @@ def _add_tts_engine_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--phonon-lang", dest="phonon_lang", default=None, help="Phonon text-normalisation language (default: de)"
     )
+    parser.add_argument(
+        "--phonon-voice-catalog",
+        dest="phonon_voice_catalog",
+        default=None,
+        help="Phonon voice catalog: hf://owner/name[@rev], voices.jsonl or folder (default: ptts built-in pin)",
+    )
 
 
 def _tts_config_from_args(args: argparse.Namespace) -> TtsConfig:
@@ -320,6 +326,7 @@ def _tts_config_from_args(args: argparse.Namespace) -> TtsConfig:
         "phonon_model": "SIP_TTS_PHONON_MODEL",
         "phonon_voice": "SIP_TTS_PHONON_VOICE",
         "phonon_lang": "SIP_TTS_PHONON_LANG",
+        "phonon_voice_catalog": "SIP_TTS_PHONON_VOICE_CATALOG",
     }
     values: dict[str, object] = {}
     for field, env_key in env_keys.items():
@@ -413,7 +420,7 @@ def _build_callee_overrides(args: argparse.Namespace) -> dict[str, object]:
         overrides["tts_data_dir"] = tts_data_dir
     if getattr(args, "tts_cuda", False):
         overrides["tts_cuda"] = True
-    for tts_key in ("tts_engine", "phonon_model", "phonon_voice", "phonon_lang"):
+    for tts_key in ("tts_engine", "phonon_model", "phonon_voice", "phonon_lang", "phonon_voice_catalog"):
         tts_val = getattr(args, tts_key, None)
         if tts_val is not None:
             overrides[tts_key] = tts_val
@@ -1110,7 +1117,7 @@ def cmd_call(args: argparse.Namespace) -> int:
     if tts_data_dir is not None:
         overrides["tts_data_dir"] = tts_data_dir
 
-    for tts_key in ("tts_engine", "phonon_model", "phonon_voice", "phonon_lang"):
+    for tts_key in ("tts_engine", "phonon_model", "phonon_voice", "phonon_lang", "phonon_voice_catalog"):
         tts_val = getattr(args, tts_key, None)
         if tts_val is not None:
             overrides[tts_key] = tts_val

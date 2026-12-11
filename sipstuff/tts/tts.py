@@ -54,7 +54,7 @@ class TtsModelInfo:
     data_dir: Path | None = None
 
 
-_CacheKey = tuple[str, str, str | None, str, str, str, bool]
+_CacheKey = tuple[str, str, str | None, str, str | None, str, str, bool]
 _TTS_CACHE: dict[_CacheKey, TtsModelInfo] = {}
 _TTS_CACHE_LOCK = threading.Lock()
 
@@ -198,6 +198,7 @@ def load_tts_model(cfg: TtsConfig) -> TtsModelInfo:
         cfg.phonon_model,
         cfg.phonon_voice,
         cfg.phonon_lang,
+        cfg.phonon_voice_catalog,
         cfg.model,
         str(data_dir),
         cfg.use_cuda,
@@ -210,10 +211,12 @@ def load_tts_model(cfg: TtsConfig) -> TtsModelInfo:
     if cfg.engine == "piper":
         info = _piper_info(cfg)
     elif cfg.engine == "phonon":
-        info = TtsModelInfo(engine=PhononEngine(cfg.phonon_model, cfg.phonon_voice, cfg.phonon_lang))
+        info = TtsModelInfo(
+            engine=PhononEngine(cfg.phonon_model, cfg.phonon_voice, cfg.phonon_lang, cfg.phonon_voice_catalog)
+        )
     else:
         try:
-            phonon = PhononEngine(cfg.phonon_model, cfg.phonon_voice, cfg.phonon_lang)
+            phonon = PhononEngine(cfg.phonon_model, cfg.phonon_voice, cfg.phonon_lang, cfg.phonon_voice_catalog)
         except TtsError as exc:
             logger.warning(f"TTS: Phonon unavailable ({exc}) — falling back to Piper '{cfg.model}'")
             info = _piper_info(cfg)

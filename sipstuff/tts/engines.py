@@ -35,29 +35,72 @@ def _as_float32_mono(arr: npt.ArrayLike) -> AudioArray:
     return out
 
 
+VOICE_CATALOG_REPO_DIR = "models--gradium--phonon-voices"
+
+
+def _hf_hub_cache() -> Path:
+    if os.environ.get("HF_HUB_CACHE"):
+        return Path(os.environ["HF_HUB_CACHE"])
+    if os.environ.get("HF_HOME"):
+        return Path(os.environ["HF_HOME"]) / "hub"
+    return Path.home() / ".cache" / "huggingface" / "hub"
+
+
+def find_cached_voice_catalog() -> Path | None:
+    try:
+        candidates = [
+            p
+            for p in (_hf_hub_cache() / VOICE_CATALOG_REPO_DIR / "snapshots").glob("*")
+            if (p / "voices.jsonl").is_file()
+        ]
+        return max(candidates, key=lambda p: (p / "voices.jsonl").stat().st_mtime, default=None)
+    except OSError:
+        return None
+
+
 class PhononEngine:
     name = "phonon"
 
-    def __init__(self, model: str, voice: str | None, lang: str):
+    def __init__(self, model: str, voice: str | None, lang: str, voice_catalog: str | None = None):
         try:
             import ptts
         except ImportError as exc:
             raise TtsError(f"Phonon TTS package 'ptts' not available: {exc}") from exc
         log = logger.bind(classname="PhononEngine")
+
+        def load(catalog: str | None) -> None:
+            if catalog:
+                self._tts = ptts.TTS(lang=lang, model=model, voice=voice, seed=1, voice_catalog=catalog)
+            else:
+                self._tts = ptts.TTS(lang=lang, model=model, voice=voice, seed=1)
+
+        def load_offline() -> None:
+            try:
+                load(voice_catalog)
+            except Exception as exc:
+                local = find_cached_voice_catalog() if voice and not voice_catalog else None
+                if local is None:
+                    raise
+                log.info(f"Phonon load failed offline ({exc}) — retrying with cached voice catalog {local}")
+                load(str(local))
+                log.info(f"Phonon voice catalog taken from local snapshot {local}")
+
         try:
             with _HF_ENV_LOCK:
                 if model.startswith("hf://") and not os.environ.get("HF_HUB_OFFLINE"):
                     os.environ["HF_HUB_OFFLINE"] = "1"
                     try:
-                        self._tts = ptts.TTS(lang=lang, model=model, voice=voice, seed=1)
+                        load_offline()
                     except Exception:
                         del os.environ["HF_HUB_OFFLINE"]
                         log.info(f"Phonon model '{model}' not in local cache — fetching from Hugging Face")
-                        self._tts = ptts.TTS(lang=lang, model=model, voice=voice, seed=1)
+                        load(voice_catalog)
                     finally:
                         os.environ.pop("HF_HUB_OFFLINE", None)
+                elif os.environ.get("HF_HUB_OFFLINE"):
+                    load_offline()
                 else:
-                    self._tts = ptts.TTS(lang=lang, model=model, voice=voice, seed=1)
+                    load(voice_catalog)
         except Exception as exc:
             raise TtsError(f"Failed to load Phonon model '{model}': {exc}") from exc
         self._lock = threading.Lock()

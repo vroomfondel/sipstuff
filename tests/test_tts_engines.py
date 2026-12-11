@@ -72,7 +72,7 @@ class FakePhonon(FakeEngine):
     fail_load = False
     fail_synth_default = False
 
-    def __init__(self, model: str, voice: str | None, lang: str):
+    def __init__(self, model: str, voice: str | None, lang: str, voice_catalog: str | None = None):
         if FakePhonon.fail_load:
             raise TtsError("phonon load boom")
         super().__init__(name="phonon", rate=24000, samples=2400, fail_synth=FakePhonon.fail_synth_default)
@@ -206,6 +206,7 @@ class TestLoadTtsModel:
             {"engine": "phonon"},
             {"phonon_voice": "Berta"},
             {"phonon_lang": "en"},
+            {"phonon_voice_catalog": "/cat"},
             {"phonon_model": "hf://x/y"},
             {"model": "other-model"},
             {"use_cuda": True},

@@ -9,6 +9,7 @@ _TTS_ENV = (
     "SIP_TTS_PHONON_MODEL",
     "SIP_TTS_PHONON_VOICE",
     "SIP_TTS_PHONON_LANG",
+    "SIP_TTS_PHONON_VOICE_CATALOG",
     "SIP_TTS_MODEL",
     "SIP_TTS_SAMPLE_RATE",
 )
@@ -64,6 +65,11 @@ class TestTtsEnv:
         assert cfg.tts.engine == "piper"
         assert cfg.tts.phonon_voice == "Berta"
 
+    def test_voice_catalog_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        assert SipCallerConfig.from_config().tts.phonon_voice_catalog is None
+        monkeypatch.setenv("SIP_TTS_PHONON_VOICE_CATALOG", "/cat")
+        assert SipCallerConfig.from_config().tts.phonon_voice_catalog == "/cat"
+
     def test_invalid_env_engine_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("SIP_TTS_ENGINE", "bogus")
         with pytest.raises(Exception):
@@ -80,6 +86,7 @@ class TestFlatOverrides:
         "phonon_model": "hf://a/b",
         "phonon_voice": "Clara",
         "phonon_lang": "fr",
+        "phonon_voice_catalog": "/cat",
         "piper_model": "en_US-x",
         "tts_sample_rate": 8000,
         "tts_cuda": True,
@@ -91,6 +98,7 @@ class TestFlatOverrides:
         assert cfg.phonon_model == "hf://a/b"
         assert cfg.phonon_voice == "Clara"
         assert cfg.phonon_lang == "fr"
+        assert cfg.phonon_voice_catalog == "/cat"
         assert cfg.model == "en_US-x"
         assert cfg.sample_rate == 8000
         assert cfg.use_cuda is True
