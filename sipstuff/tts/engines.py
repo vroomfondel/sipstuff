@@ -156,7 +156,8 @@ class PiperEngine:
             raise TtsError(f"piper-tts not available: {exc}") from exc
 
         self.data_dir = Path(data_dir) if data_dir else PIPER_DATA_DIR
-        self.data_dir.mkdir(parents=True, exist_ok=True)
+        if not self.data_dir.is_dir():
+            self.data_dir.mkdir(parents=True, exist_ok=True)
         self.model_path = _ensure_piper_model(model, self.data_dir)
 
         if use_cuda:
