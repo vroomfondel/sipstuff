@@ -1,4 +1,4 @@
-name: black-lint
+name: ruff-format
 
 on:
   workflow_dispatch:
@@ -33,7 +33,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
 
-      - name: "linting with black :: check only"
-        run: black --check  .
+      - name: "formatting check with ruff"
+        run: ruff format --check .
 
 

@@ -79,9 +79,10 @@ path = "sipstuff/__init__.py"
 profile = "black"
 line_length = 120
 
-[tool.black]
+[tool.ruff]
 line-length = 120
-target-version = ["py313"]
+target-version = "py314"
+extend-exclude = ["*.pyi", "*.md"]
 
 [tool.pytest.ini_options]
 python_files = "tests/*.py"

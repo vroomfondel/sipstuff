@@ -5,7 +5,7 @@ pre-commit>=4.7.0
 
 # linting
 isort>=9.0.2
-black>=26.10.1
+ruff>=0.17.7
 mypy>=2.4.1
 types-PyYAML
 types-tabulate

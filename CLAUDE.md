@@ -13,10 +13,10 @@ Core package: **`sipstuff/`** — SIP library + CLI (`call`, `tts`, `stt`, `call
 ```bash
 make install          # Create .venv (Python 3.14), install deps
 make tests            # pytest .
-make lint             # black .
+make lint             # ruff format .
 make isort            # isort .
 make tcheck           # mypy . (strict mode + pydantic plugin)
-make commit-checks    # pre-commit run --all-files (black --check, mypy, gitleaks)
+make commit-checks    # pre-commit run --all-files (ruff format --check, mypy, gitleaks)
 make prepare          # tests + commit-checks
 make build            # docker build (two-stage: pjsip-builder, main)
 make pypibuild        # hatch build --clean
@@ -114,7 +114,7 @@ Optional build args:
 
 ## CI Pipeline (GitHub Actions)
 
-`checkblack.yml` → `mypynpytests.yml` → `buildmultiarchandpush.yml` (amd64+arm64, pushes to DockerHub)
+`checkruff.yml` → `mypynpytests.yml` → `buildmultiarchandpush.yml` (amd64+arm64, pushes to DockerHub)
 
 CI skips venv setup when `GITHUB_RUN_ID` is set — installs deps directly.
 
@@ -132,11 +132,11 @@ Key flags: `DH_REPO_PUBLIC` / `GH_REPO_PUBLIC` (default `true`) control DockerHu
 
 ## Code Style
 
-- **Black** line length 120, **isort** black profile
+- **ruff format** line length 120 (`[tool.ruff]`, Markdown excluded), **isort** black profile
 - **mypy** strict mode with pydantic plugin; `ignore_missing_imports` for: `pjsua2`, `faster_whisper`, `kubernetes`, `cv2`, `numpy`, `pytesseract`, `soundfile`, `sounddevice`, `piper`, `pynput`
 - Logging via **loguru** with `classname` binding
 - **Type annotations**: Always use concrete types instead of `Any`. This includes container types — use e.g. `list[str]`, `dict[str, int]`, `Sequence[CallConfig]` instead of `list[Any]`, `dict[str, Any]`, etc. `Any` should only be used as a last resort when the type is truly unknowable (e.g. untyped third-party APIs).
-- Pre-commit hooks (`fail_fast: true`): check-yaml, black --check, mypy, gitleaks
+- Pre-commit hooks (`fail_fast: true`): check-yaml, ruff format --check, mypy, gitleaks
 
 ## Code Comments
 

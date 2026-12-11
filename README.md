@@ -1,6 +1,6 @@
 [![mypy and pytests](https://github.com/vroomfondel/sipstuff/actions/workflows/mypynpytests.yml/badge.svg)](https://github.com/vroomfondel/sipstuff/actions/workflows/mypynpytests.yml)
 [![BuildAndPushMultiarch](https://github.com/vroomfondel/sipstuff/actions/workflows/buildmultiarchandpush.yml/badge.svg)](https://github.com/vroomfondel/sipstuff/actions/workflows/buildmultiarchandpush.yml)
-[![black-lint](https://github.com/vroomfondel/sipstuff/actions/workflows/checkblack.yml/badge.svg)](https://github.com/vroomfondel/sipstuff/actions/workflows/checkblack.yml)
+[![ruff-format](https://github.com/vroomfondel/sipstuff/actions/workflows/checkruff.yml/badge.svg)](https://github.com/vroomfondel/sipstuff/actions/workflows/checkruff.yml)
 ![Cumulative Clones](https://img.shields.io/endpoint?logo=github&url=https://gist.githubusercontent.com/vroomfondel/92ea75186bc004c1125824335f69a821/raw/sipstuff_clone_count.json)
 [![Docker Pulls](https://img.shields.io/docker/pulls/xomoxcc/sipstuff?logo=docker)](https://hub.docker.com/r/xomoxcc/sipstuff/tags)
 [![PyPI Downloads](https://static.pepy.tech/personalized-badge/sipstuff?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=PyPi+Downloads)](https://pepy.tech/projects/sipstuff)
@@ -1232,10 +1232,10 @@ docker build --build-arg INSTALL_OPENVINO=true -t xomoxcc/sipstuff:latest .
 ```bash
 make install          # Create .venv (Python 3.14), install deps
 make tests            # pytest .
-make lint             # black .
+make lint             # ruff format .
 make isort            # isort .
 make tcheck           # mypy . (strict mode + pydantic plugin)
-make commit-checks    # pre-commit run --all-files (black --check, mypy, gitleaks)
+make commit-checks    # pre-commit run --all-files (ruff format --check, mypy, gitleaks)
 make prepare          # tests + commit-checks
 make build            # docker build
 make pypibuild        # hatch build --clean
@@ -1251,7 +1251,7 @@ Tests cover config validation (SipConfig, CallConfig, SipCallerConfig, NatConfig
 
 ## CI Pipeline (GitHub Actions)
 
-`checkblack.yml` → `mypynpytests.yml` → `buildmultiarchandpush.yml` (amd64+arm64, pushes to DockerHub)
+`checkruff.yml` → `mypynpytests.yml` → `buildmultiarchandpush.yml` (amd64+arm64, pushes to DockerHub)
 
 CI skips venv setup when `GITHUB_RUN_ID` is set — installs deps directly.
 

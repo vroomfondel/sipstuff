@@ -1,6 +1,6 @@
 [![mypy and pytests](https://github.com/vroomfondel/sipstuff/actions/workflows/mypynpytests.yml/badge.svg)](https://github.com/vroomfondel/sipstuff/actions/workflows/mypynpytests.yml)
 [![BuildAndPushMultiarch](https://github.com/vroomfondel/sipstuff/actions/workflows/buildmultiarchandpush.yml/badge.svg)](https://github.com/vroomfondel/sipstuff/actions/workflows/buildmultiarchandpush.yml)
-[![black-lint](https://github.com/vroomfondel/sipstuff/actions/workflows/checkblack.yml/badge.svg)](https://github.com/vroomfondel/sipstuff/actions/workflows/checkblack.yml)
+[![ruff-format](https://github.com/vroomfondel/sipstuff/actions/workflows/checkruff.yml/badge.svg)](https://github.com/vroomfondel/sipstuff/actions/workflows/checkruff.yml)
 [![Cumulative Clones](https://img.shields.io/endpoint?logo=github&url=https://gist.githubusercontent.com/vroomfondel/92ea75186bc004c1125824335f69a821/raw/sipstuff_clone_count.json)](https://github.com/vroomfondel/sipstuff)
 [![PyPI Downloads](https://static.pepy.tech/personalized-badge/sipstuff?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=PyPi+Downloads)](https://pepy.tech/projects/sipstuff)
 [![PyPI](https://img.shields.io/pypi/v/sipstuff?logo=pypi&logoColor=white)](https://pypi.org/project/sipstuff/)
@@ -14,7 +14,7 @@ SIP telephony automation toolkit — place phone calls and play WAV files or TTS
 Quick links:
 - Source: [github.com/vroomfondel/sipstuff](https://github.com/vroomfondel/sipstuff)
 - PyPI: [pypi.org/project/sipstuff](https://pypi.org/project/sipstuff/)
-- CI: mypy + pytest, black lint, and a multi-arch Docker build/push workflow (see badges above)
+- CI: mypy + pytest, ruff format check, and a multi-arch Docker build/push workflow (see badges above)
 
 
 ## Why this is useful
@@ -271,7 +271,7 @@ The CI workflow (`.github/workflows/buildmultiarchandpush.yml`) builds and pushe
 
 ### GitHub Actions
 
-- `checkblack.yml` — black code style check
+- `checkruff.yml` — ruff format check
 - `mypynpytests.yml` — mypy + pytest
 - `buildmultiarchandpush.yml` — multi-arch Docker build/push (triggers after successful tests)
 

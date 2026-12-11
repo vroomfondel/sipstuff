@@ -6,7 +6,7 @@ SHELL := /usr/bin/bash
 help:
 	@printf "\ninstall\n\tinstall requirements\n"
 	@printf "\nisort\n\tmake isort import corrections\n"
-	@printf "\nlint\n\tmake linter check with black\n"
+	@printf "\nlint\n\tformat code with ruff\n"
 	@printf "\ntcheck\n\tmake static type checks with mypy\n"
 	@printf "\ntests\n\tLaunch tests\n"
 	@printf "\nprepare\n\tLaunch tests and commit-checks\n"
@@ -41,7 +41,7 @@ tests: venv
 
 lint: venv
 	@$(venv_activated)
-	black .
+	ruff format .
 
 isort: venv
 	@$(venv_activated)
