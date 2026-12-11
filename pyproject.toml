@@ -50,7 +50,8 @@ dependencies = [
     'numpy',
     'faster-whisper',
     'ptts>=0.8.5',
-    'piper-tts>=1.9.0'
+    'piper-tts>=1.9.0',
+    'wyoming>=1.7.1'
 ]
 
 [project.optional-dependencies]
@@ -58,6 +59,9 @@ cuda = [
     'nvidia-cublas-cu12',
     'nvidia-cudnn-cu12',
     # onnxruntime-gpu: x86_64 only, install separately: pip install onnxruntime-gpu
+]
+zeroconf = [
+    'zeroconf',
 ]
 openvino = [
     'optimum-intel[openvino]',

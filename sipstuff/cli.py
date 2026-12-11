@@ -9,6 +9,7 @@ Provides the ``python -m sipstuff.cli`` command with five subcommands:
   or TTS-generated speech (Phonon, Piper fallback), and hang up.
 - **callee_autoanswer**: Auto-answer incoming calls and play WAV/TTS audio.
 - **callee_realtime-tts**: Auto-answer incoming calls with real-time TTS.
+- **wyoming-tts**: Serve TTS to Home Assistant via the Wyoming protocol.
 
 Examples:
     # TTS: generate a WAV file from text
@@ -522,6 +523,37 @@ def parse_args() -> argparse.Namespace:
         help="Use CUDA GPU acceleration (Piper only)",
     )
     tts_parser.add_argument("--verbose", "-v", action="store_true", help="Verbose logging (DEBUG level)")
+
+    # ── wyoming-tts subcommand ──────────────────────────────────────
+    wy_parser = sub.add_parser("wyoming-tts", help="Serve TTS to Home Assistant via the Wyoming protocol")
+    wy_parser.add_argument(
+        "--uri",
+        default=os.environ.get("SIP_WYOMING_URI", "tcp://0.0.0.0:10200"),
+        help="Wyoming server URI (env: SIP_WYOMING_URI, default: tcp://0.0.0.0:10200)",
+    )
+    wy_parser.add_argument(
+        "--zeroconf",
+        action="store_true",
+        default=False,
+        help="Announce the server via mDNS for Home Assistant discovery (needs the 'zeroconf' package)",
+    )
+    wy_parser.add_argument(
+        "--model",
+        "-m",
+        default=None,
+        help="Piper voice model, used by --tts-engine piper and as fallback (env: SIP_TTS_MODEL)",
+    )
+    _add_tts_engine_args(wy_parser)
+    wy_parser.add_argument(
+        "--tts-data-dir", dest="tts_data_dir", default=None, help="Piper data directory (Piper only)"
+    )
+    wy_parser.add_argument(
+        "--tts-cuda", dest="tts_cuda", action="store_true", default=False, help="Use CUDA for Piper (Piper only)"
+    )
+    wy_parser.add_argument(
+        "--no-warmup", action="store_true", default=False, help="Skip the warm-up synthesis at start"
+    )
+    wy_parser.add_argument("--verbose", "-v", action="store_true", help="Verbose logging (DEBUG level)")
 
     # ── stt subcommand ──────────────────────────────────────────────
     stt_parser = sub.add_parser("stt", help="Transcribe a WAV file to text using faster-whisper")
@@ -1039,6 +1071,33 @@ def cmd_tts(args: argparse.Namespace) -> int:
     except TtsError as exc:
         logger.error(f"TTS failed: {exc}")
         return 1
+
+
+def cmd_wyoming_tts(args: argparse.Namespace) -> int:
+    import asyncio
+
+    try:
+        from sipstuff.tts import wyoming_server
+    except ImportError as exc:
+        logger.error(f"wyoming-tts needs the 'wyoming' package: {exc}")
+        return 1
+    from sipstuff.tts import TtsError
+
+    if not args.model:
+        args.model = os.environ.get("SIP_TTS_MODEL")
+    try:
+        tts_cfg = _tts_config_from_args(args)
+        engine = wyoming_server.load_engine(tts_cfg, warmup=not args.no_warmup)
+    except (ValueError, TtsError) as exc:
+        logger.error(f"TTS setup failed: {exc}")
+        return 1
+
+    try:
+        asyncio.run(wyoming_server.serve(args.uri, engine, tts_cfg, version=__version__, zeroconf=args.zeroconf))
+    except (ValueError, RuntimeError, OSError) as exc:
+        logger.error(f"Wyoming server failed: {exc}")
+        return 1
+    return 0
 
 
 def cmd_stt(args: argparse.Namespace) -> int:
@@ -1868,6 +1927,8 @@ def main() -> int:
         return cmd_tts(args)
     elif args.command == "stt":
         return cmd_stt(args)
+    elif args.command == "wyoming-tts":
+        return cmd_wyoming_tts(args)
     elif args.command == "callee_autoanswer":
         return cmd_callee_autoanswer(args)
     elif args.command == "callee_realtime-tts":

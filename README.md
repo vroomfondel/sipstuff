@@ -70,7 +70,7 @@ For local audio playback: `pip install sounddevice` (optional, only needed for `
 
 ## CLI Usage
 
-The CLI provides six subcommands: `call`, `tts`, `stt`, `callee_autoanswer`, `callee_realtime-tts`, and `callee_live-transcribe`.
+The CLI provides seven subcommands: `call`, `tts`, `stt`, `callee_autoanswer`, `callee_realtime-tts`, `callee_live-transcribe`, and `wyoming-tts`.
 
 ```bash
 # Via entry point (after pip install)
@@ -578,6 +578,35 @@ python -m sipstuff.cli callee_live-transcribe \
 | `--no-auto-answer`        | Do not auto-answer calls                                                |
 
 Shared flags: `--config`, `--server`, `--port`, `--user`, `--password`, `--transport`, `--srtp`, `--tls-verify`, `--rtp-port`, `--rtp-port-range`, `--no-rtp-randomize`, `--local-port`, NAT traversal group, `--verbose`, `--pjsip-log-level`
+
+### `wyoming-tts` — Wyoming TTS for Home Assistant
+
+Serves the configured TTS engine (Phonon, Piper as fallback) over the [Wyoming protocol](https://github.com/OHF-Voice/wyoming), so Home Assistant (integration "Wyoming Protocol", Assist) can use it as a TTS provider. It does not use SIP, but the `sipstuff` package still imports `pjsua2` at import time (present in the Docker image).
+
+```bash
+sipstuff-cli wyoming-tts                                   # tcp://0.0.0.0:10200, engine auto
+sipstuff-cli wyoming-tts --uri tcp://0.0.0.0:10200 --tts-engine phonon \
+    --phonon-model hf://gradium/phonon-31m-en --phonon-voice Edwin --phonon-lang en
+```
+
+In Home Assistant (tested against the client code of 2026.12.2) add the integration "Wyoming Protocol" with the host and port 10200. The server announces one TTS program with one voice (language from `--phonon-lang`, or the language prefix of the Piper model) and `supports_synthesize_streaming`, so streamed Assist responses are spoken sentence by sentence while the text is still arriving. Abbreviations (`z. B.`, `d. h.`, `Dr.`, `ca.`), ordinals/dates (`am 3. Mai`) and a lowercase continuation do not end a sentence, so a sentence is spoken once the character after its period is known. Requires `wyoming>=1.7.1`.
+
+| Option | Env | Description |
+|--------|-----|-------------|
+| `--uri` | `SIP_WYOMING_URI` | Listen URI (default: `tcp://0.0.0.0:10200`) |
+| `--tts-engine {auto,phonon,piper}` | `SIP_TTS_ENGINE` | Engine selection as for `tts` |
+| `--phonon-model` / `--phonon-voice` / `--phonon-lang` / `--phonon-voice-catalog` | `SIP_TTS_PHONON_MODEL` / `_VOICE` / `_LANG` / `_VOICE_CATALOG` | Phonon settings |
+| `--model` | `SIP_TTS_MODEL` | Piper model (fallback or `--tts-engine piper`) |
+| `--tts-data-dir`, `--tts-cuda` | | Piper only |
+| `--zeroconf` | | mDNS announcement (needs `pip install sipstuff[zeroconf]`; off by default) |
+| `--no-warmup` | | Skip the warm-up synthesis at start |
+| `--verbose` | `LOGURU_LEVEL` | Debug logging |
+
+The model is loaded once at start and a warm-up synthesis runs before the port opens, so a TCP probe on the port is a valid readiness check. SIGTERM shuts the server down cleanly. Audio is sent as 16-bit mono PCM at the engine's native rate (Phonon 24000 Hz, Piper 22050 Hz) in chunks of about 100 ms. Requests are serialised, one synthesis runs at a time.
+
+Offline operation: with `HF_HOME` pointing at a (read-only) cache that holds the Phonon model and the `gradium/phonon-voices` catalog at the revision the model pins, `HF_HUB_OFFLINE=1` and no `HF_TOKEN` are enough. The server writes nothing outside `/tmp`. The catalog revision is pinned by the installed `ptts` version, so a cache filled by an older `ptts` lacks it; when the offline load fails and a voice is set, the server retries once with the newest cached `gradium/phonon-voices` snapshot (`HF_HUB_CACHE`, else `HF_HOME/hub`) and logs `voice catalog taken from local snapshot`. `--phonon-voice-catalog` / `SIP_TTS_PHONON_VOICE_CATALOG` sets the catalog explicitly and skips this lookup. If the voice cannot be resolved offline (e.g. the catalog revision is missing from the cache), `--tts-engine auto` logs a warning and serves Piper instead; use `--tts-engine phonon` to fail at start instead.
+
+License: `hf://gradium/phonon-40m-de` is gated on Hugging Face and licensed CC BY-NC 4.0 (non-commercial); `hf://gradium/phonon-31m-en` is ungated and Apache 2.0.
 
 ## Docker / Podman Example
 
@@ -1196,6 +1225,7 @@ Non-standard formats (stereo, different bit depths/rates) will produce warnings 
 | `audio.py`          | `resample_linear()` (numpy), `ensure_wav_16k_mono()` — audio format utilities                                                                                                             |
 | `snddevice_list.py` | Sound device enumeration utility                                                                                                                                                          |
 | `tts/tts.py`        | TTS integration (Phonon default, Piper fallback): text-to-WAV generation via Python API with optional resampling                                                                                                     |
+| `tts/wyoming_server.py` | Wyoming protocol TTS server for Home Assistant (`wyoming-tts` subcommand) |
 | `tts/live.py`       | Live TTS streaming: `LiveTTSProducer` (producer thread; `PiperTTSProducer` kept as alias), `TTSMediaPort` (PJSIP consumer), `interactive_console()`                                                                        |
 | `stt/stt.py`        | Speech-to-text via faster-whisper: WAV transcription with Silero VAD pre-filtering and segment timestamps                                                                                 |
 | `stt/live.py`       | Live STT streaming during calls                                                                                                                                                           |

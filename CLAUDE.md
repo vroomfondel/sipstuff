@@ -47,7 +47,8 @@ The SIP call lifecycle is split across four core modules (formerly a single `sip
 | `audio.py` | `resample_linear()` (numpy), `ensure_wav_16k_mono()` — audio format utilities |
 | `tts/engines.py` | Phonon and Piper engine wrappers behind a common interface, with Phonon→Piper fallback for `engine=auto` |
 | `tts/live.py` | `LiveTTSProducer` (producer thread; `PiperTTSProducer` is a kept alias), `TTSMediaPort` (PJSIP consumer), `interactive_console()` (stdin→TTS loop), audio constants (`CLOCK_RATE`, `SAMPLES_PER_FRAME`, `BITS_PER_SAMPLE`, `CHANNEL_COUNT`) |
-| `cli.py` | Argparse CLI with subcommand handlers (`call`, `tts`, `stt`, `callee_autoanswer`, `callee_realtime-tts`, `callee_live-transcribe`) |
+| `tts/wyoming_server.py` | Wyoming TTS server for Home Assistant (`wyoming-tts` subcommand): sentence-wise streaming (`synthesize-start/chunk/stop`, `SentenceSplitter` keeps abbreviations/ordinals together and decides only once the next character is known), int16 PCM ~100 ms chunks, engine loaded once, requests serialised; needs `wyoming>=1.7.1` (imported lazily by the CLI) |
+| `cli.py` | Argparse CLI with subcommand handlers (`call`, `tts`, `stt`, `callee_autoanswer`, `callee_realtime-tts`, `callee_live-transcribe`, `wyoming-tts`) |
 
 ### PJSUA2 Callback Model
 Everything is event-driven via PJSIP C++ SWIG bindings. Key subclasses:
@@ -77,7 +78,7 @@ After `make_call()`, a `CallResult` dataclass is stored as `caller.last_call_res
 ### Config Layering (`sipconfig.py`)
 `SipEndpointConfig.from_config()` (inherited by `SipCallerConfig` and `SipCalleeConfig`) merges three sources (later wins):
 1. YAML file (`ruamel.yaml`)
-2. `SIP_*` environment variables (full map in `SipEndpointConfig.from_config()`: `SIP_SERVER`, `SIP_PORT`, `SIP_USER`, `SIP_PASSWORD`, `SIP_TRANSPORT`, `SIP_SRTP`, `SIP_TIMEOUT`, `SIP_TTS_ENGINE`, `SIP_TTS_PHONON_MODEL`, `SIP_TTS_PHONON_VOICE`, `SIP_TTS_PHONON_LANG`, `SIP_TTS_MODEL` (Piper), `SIP_STUN_SERVERS`, etc.)
+2. `SIP_*` environment variables (full map in `SipEndpointConfig.from_config()`: `SIP_SERVER`, `SIP_PORT`, `SIP_USER`, `SIP_PASSWORD`, `SIP_TRANSPORT`, `SIP_SRTP`, `SIP_TIMEOUT`, `SIP_TTS_ENGINE`, `SIP_TTS_PHONON_MODEL`, `SIP_TTS_PHONON_VOICE`, `SIP_TTS_PHONON_LANG`, `SIP_TTS_PHONON_VOICE_CATALOG`, `SIP_TTS_MODEL` (Piper), `SIP_STUN_SERVERS`, etc.)
 3. Python `overrides` dict
 
 `SipEndpointConfig` holds endpoint-level infrastructure fields (`sip`, `nat`, `pjsip`, `audio`). `SipCallerConfig(SipEndpointConfig)` adds the 6 call-level defaults (`call`, `tts`, `recording`, `wav_play`, `stt`, `vad`) used only in `SipCaller.make_call()`. `SipCalleeConfig(SipEndpointConfig)` adds callee-specific fields (`auto_answer`, `answer_delay`). Pydantic v2 `extra="ignore"` (default) ensures that call-level env/override keys are silently dropped when constructing a plain `SipEndpointConfig`.

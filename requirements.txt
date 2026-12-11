@@ -13,6 +13,10 @@ sounddevice
 
 ptts>=0.8.5
 piper-tts>=1.9.0
+wyoming>=1.7.1
+
+# Optional: mDNS discovery for wyoming-tts --zeroconf — install with: pip install sipstuff[zeroconf]
+# zeroconf
 
 # Optional CUDA runtime libs for piper-tts (x86_64 only)
 # onnxruntime-gpu
