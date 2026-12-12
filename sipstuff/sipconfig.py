@@ -709,6 +709,8 @@ class SipEndpointConfig(BaseModel):
                     data.setdefault("vad", {})["max_chunk"] = val
                 elif key == "vad_min_chunk":
                     data.setdefault("vad", {})["min_chunk"] = val
+                elif key == "pjsip_log_level":
+                    data.setdefault("pjsip", {})["log_level"] = val
                 elif key in nat_override_keys:
                     data.setdefault("nat", {})[key] = val
 
