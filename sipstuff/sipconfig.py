@@ -857,7 +857,7 @@ class SipCalleeConfig(SipEndpointConfig):
     stt: SttConfig = Field(default_factory=SttConfig)
     stt_live: SttConfig | None = Field(default=None, description="STT config for live transcription (None = use stt)")
     vad: VadConfig = Field(default_factory=VadConfig)
-    # TODO: consider wait_for_silence for callee — requires SilenceDetector hookup in CalleeCall.on_media_active
+    # TODO: consider wait_for_silence for callee — requires SilenceDetector hookup in SipCalleeCall.on_media_active
 
     @model_validator(mode="before")
     @classmethod

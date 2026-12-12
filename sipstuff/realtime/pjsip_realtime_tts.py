@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""PJSIP callee call handler for real-time TTS streaming.
+"""PJSIP callee call handler for live TTS streaming.
 
 Implements a producer-consumer architecture for streaming synthesised speech
 into incoming SIP calls:
 
-- ``LiveTTSProducer`` (producer): synthesises text chunk-by-chunk in a
+- ``LiveTTSProducer`` (producer): synthesises text (engine per
+  ``TtsConfig.engine``: Phonon default, Piper fallback or alternative) in a
   dedicated thread and writes raw PCM data into a shared ``Queue``.
 - ``TTSMediaPort`` (consumer): a custom ``pj.AudioMediaPort`` that drains the
   queue frame-by-frame and feeds the samples into the PJSIP conference bridge.
@@ -55,7 +56,7 @@ SAMPLE_RATE = 16000
 
 
 class SipCalleeRealtimeTtsCall(SipCalleeCall):
-    """Callee-side call handler that streams real-time Piper TTS into the call.
+    """Callee-side call handler that streams live TTS (``LiveTTSProducer``) into the call.
 
     On media activation this handler:
 

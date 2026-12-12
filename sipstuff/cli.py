@@ -630,7 +630,7 @@ def parse_args() -> argparse.Namespace:
         "--piper-live-model",
         dest="piper_live_model",
         default=None,
-        help="Piper voice model name for live TTS in interactive mode (overrides --piper-model there)",
+        help="Piper voice model name for live TTS in interactive mode (only used when Piper speaks; overrides --piper-model there)",
     )
     _add_tts_engine_args(call_parser)
     call_parser.add_argument(
@@ -1019,10 +1019,10 @@ def cmd_tts(args: argparse.Namespace) -> int:
     # ── Interactive mode ───────────────────────────────────────────
     if args.interactive:
         from sipstuff.audio import SounddeviceQueuePlayer
-        from sipstuff.tts.live import PiperTTSProducer, interactive_console
+        from sipstuff.tts.live import LiveTTSProducer, interactive_console
 
         audio_queue: Queue[bytes] = Queue(maxsize=500)
-        producer = PiperTTSProducer(
+        producer = LiveTTSProducer(
             tts_config=tts_cfg,
             audio_queue=audio_queue,
             target_rate=16000,
@@ -1469,7 +1469,7 @@ def cmd_callee_autoanswer(args: argparse.Namespace) -> int:
 def cmd_callee_realtime_tts(args: argparse.Namespace) -> int:
     """Execute the ``callee_realtime-tts`` subcommand.
 
-    Auto-answers incoming SIP calls with real-time Piper TTS audio.
+    Auto-answers incoming SIP calls with live TTS audio (engine per ``--tts-engine``).
     Optionally live-transcribes the remote party's speech, records
     RX/TX audio, and writes a JSON call report.
 
@@ -1482,10 +1482,10 @@ def cmd_callee_realtime_tts(args: argparse.Namespace) -> int:
     from sipstuff.realtime.pjsip_realtime_tts import SipCalleeRealtimeTtsCall
     from sipstuff.sip_account import SipCalleeAccount
     from sipstuff.sip_callee import SipCallee
-    from sipstuff.tts.live import CLOCK_RATE, PiperTTSProducer, interactive_console
+    from sipstuff.tts.live import CLOCK_RATE, LiveTTSProducer, interactive_console
 
     overrides = _build_callee_overrides(args)
-    # piper_live_model is the Piper model for realtime-tts (overrides piper_model)
+    # piper_live_model is the Piper model for realtime-tts (overrides piper_model; only used when Piper speaks)
     if getattr(args, "piper_live_model", None) is not None:
         overrides["piper_model"] = args.piper_live_model
 
@@ -1508,7 +1508,7 @@ def cmd_callee_realtime_tts(args: argparse.Namespace) -> int:
     sequence = PlaybackSequence(segments=segments)
 
     audio_queue: Queue[bytes] = Queue(maxsize=500)
-    tts_producer = PiperTTSProducer(
+    tts_producer = LiveTTSProducer(
         tts_config=callee_config.tts,
         audio_queue=audio_queue,
         target_rate=CLOCK_RATE,

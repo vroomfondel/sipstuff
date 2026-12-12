@@ -77,7 +77,7 @@ class SipEndpoint:
     STUN configuration, transport creation, audio device setup, and teardown.
 
     Subclasses must override ``_create_account`` to create their specific
-    account type (``SipAccount`` for caller, ``CalleeAccount`` for callee).
+    account type (``SipAccount`` for caller, ``SipCalleeAccount`` for callee).
 
     Args:
         config: SIP caller configuration (from ``SipEndpointConfig.from_config``).

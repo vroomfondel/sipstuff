@@ -1,19 +1,21 @@
 """Generic passive SIP module — answer incoming calls and dispatch to subclass hooks.
 
 Provides ``SipCallee`` (inherits ``SipEndpoint`` for PJSIP lifecycle),
-``CalleeAccount`` (internal account with auto-answer), and ``CalleeCall``
-(base incoming-call handler with ``on_media_active`` / ``on_disconnected``
-hooks).
+``SipCalleeAccount`` (``sip_account.py``, account with auto-answer), and
+``SipCalleeCall`` (``sip_call.py``, base incoming-call handler with
+``on_media_active`` / ``on_disconnected`` hooks).
 
 Mirrors ``SipCaller``'s structure for the outgoing-call side.  Subpackages
-subclass ``CalleeCall`` and override hooks instead of reimplementing the PJSIP
+subclass ``SipCalleeCall`` and override hooks instead of reimplementing the PJSIP
 scaffolding.
 
 Example::
 
-    from sipstuff.sip_callee import SipCallee, CalleeCall, CalleeAccount
+    from sipstuff.sip_call import SipCalleeCall
+    from sipstuff.sip_callee import SipCallee
+    from sipstuff.sipconfig import SipCalleeConfig
 
-    class EchoCall(CalleeCall):
+    class EchoCall(SipCalleeCall):
         def on_media_active(self, audio_media, media_idx):
             # wire up custom media processing
             ...
@@ -49,8 +51,8 @@ class SipCallee(SipEndpoint):
     Args:
         config: Callee configuration (inherits ``SipEndpointConfig`` fields
             plus ``auto_answer`` and ``answer_delay``).
-        call_factory: Callable ``(account, call_id) → CalleeCall`` that creates
-            call handler instances.  If ``None``, uses the base ``CalleeCall``.
+        call_factory: Callable ``(account, call_id) → SipCalleeCall`` that creates
+            call handler instances.  If ``None``, uses the base ``SipCalleeCall``.
 
     Examples::
 
@@ -93,7 +95,7 @@ class SipCallee(SipEndpoint):
         return self
 
     def _create_account(self, local_ip: str) -> None:
-        """Create and register a ``CalleeAccount`` for incoming calls.
+        """Create and register a ``SipCalleeAccount`` for incoming calls.
 
         Args:
             local_ip: Local IP address to bind media transports to.
@@ -117,7 +119,7 @@ class SipCallee(SipEndpoint):
         self._log.info("Warte auf eingehende Anrufe...")
 
     def _shutdown_account(self) -> None:
-        """Shut down the ``CalleeAccount``."""
+        """Shut down the ``SipCalleeAccount``."""
         if self._account is not None:
             try:
                 self._account.shutdown()
@@ -141,7 +143,7 @@ class SipCallee(SipEndpoint):
 
     @property
     def account(self) -> SipCalleeAccount:
-        """The registered ``CalleeAccount`` instance.
+        """The registered ``SipCalleeAccount`` instance.
 
         Raises:
             RuntimeError: If the callee has not been started.
@@ -152,7 +154,7 @@ class SipCallee(SipEndpoint):
 
     @property
     def calls(self) -> list[SipCalleeCall]:
-        """List of all ``CalleeCall`` instances created by incoming calls."""
+        """List of all ``SipCalleeCall`` instances created by incoming calls."""
         if self._account is None:
             return []
         return self._account.calls

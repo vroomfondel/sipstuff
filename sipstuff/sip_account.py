@@ -214,7 +214,7 @@ class SipCalleeAccount(SipAccount):
         config: SIP endpoint configuration.
         transport_id: PJSUA2 transport ID returned by ``Endpoint.transportCreate``.
         local_ip: Local IP address to bind media transports to.
-        call_factory: Callable that creates a ``CalleeCall`` subclass instance
+        call_factory: Callable that creates a ``SipCalleeCall`` subclass instance
             given ``(account, call_id)``.
         auto_answer: Whether to automatically answer incoming calls.
         answer_delay: Seconds to wait before answering (allows ring tone).
@@ -253,7 +253,7 @@ class SipCalleeAccount(SipAccount):
     def onIncomingCall(self, prm: "pj.OnIncomingCallParam") -> None:  # noqa: N802
         """PJSUA2 callback invoked for each incoming call.
 
-        Creates a ``CalleeCall`` via the factory, logs the remote URI, and
+        Creates a ``SipCalleeCall`` via the factory, logs the remote URI, and
         optionally starts a daemon thread for delayed auto-answer.
         """
         call = self._call_factory(self, prm.callId)

@@ -615,7 +615,7 @@ class VADAudioBuffer:
 class SounddeviceQueuePlayer:
     """Plays PCM audio chunks from a ``Queue[bytes]`` through speakers via sounddevice.
 
-    Designed as the standalone consumer counterpart to ``PiperTTSProducer``:
+    Designed as the standalone consumer counterpart to ``LiveTTSProducer``:
     the producer enqueues 20 ms PCM chunks (int16, 16 kHz, mono) and this
     player drains them in a sounddevice callback, converting to float32 for
     output.  The ``b"__EOS__"`` sentinel is silently consumed (outputs silence

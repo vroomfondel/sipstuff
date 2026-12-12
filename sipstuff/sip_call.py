@@ -682,7 +682,7 @@ class SipCalleeCall(SipCall):
                 ``AudioDeviceConfig()`` (null devices) when ``None``.
         """
         super().__init__(account, call_id, audio=audio)
-        self._log = logger.bind(classname="CalleeCall")
+        self._log = logger.bind(classname="SipCalleeCall")
 
     @property
     def orphan_store(self) -> list[Any]:
