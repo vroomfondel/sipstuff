@@ -70,7 +70,7 @@ For local audio playback: `pip install sounddevice` (optional, only needed for `
 
 ## CLI Usage
 
-The CLI provides seven subcommands: `call`, `tts`, `stt`, `callee_autoanswer`, `callee_realtime-tts`, `callee_live-transcribe`, and `wyoming-tts`.
+The CLI provides eight subcommands: `call`, `tts`, `stt`, `callee_autoanswer`, `callee_realtime-tts`, `callee_live-transcribe`, `wyoming-tts`, and `control-attach`.
 
 ```bash
 # Via entry point (after pip install)
@@ -343,6 +343,7 @@ When `--transcribe` is used with `--record`, a JSON call report is written next 
 | `--mix-output`      | Output path for the RX+TX mix file                                                       |
 | `--transcribe`      | Transcribe recorded audio via STT and write a JSON call report (requires `--record`)     |
 | `--live-transcribe` | Live STT of remote audio during the call (real-time output to console)                   |
+| `--control-socket`  | Remote-interactive mode via Unix socket, see [below](#remote-control-via-unix-socket-call---control-socket) (env: `SIP_CONTROL_SOCKET`) |
 | `--stt-backend`     | STT backend: `faster-whisper` (default) or `openvino`                                    |
 | `--stt-model`       | Whisper model size for transcription (default: `medium`)                                 |
 | `--stt-language`    | Language code for STT transcription (default: from config, then `de`)                    |
@@ -389,6 +390,43 @@ When `--transcribe` is used with `--record`, a JSON call report is written next 
 |---------------------|---------------------------------------|
 | `--verbose`, `-v`   | Debug logging                         |
 | `--pjsip-log-level` | PJSIP log verbosity (0–6, default: 3) |
+
+### Remote control via Unix socket (`call --control-socket`)
+
+`--control-socket PATH` (env `SIP_CONTROL_SOCKET`) drives a call from another process instead of the console. It implies live TTS (like `--interactive`, but without console prompt; stdin is never read) and `--live-transcribe`. `--text` is spoken as initial greeting. The call stays up until the remote party hangs up, a `hangup` command arrives, or the call is not answered within `--timeout`. It cannot be combined with `--wav`; `--record` / `--transcribe` keep working.
+
+```bash
+python -m sipstuff.cli call --server pbx.local --user 1000 --password secret \
+    --dest +491234567890 --text "Hallo!" --control-socket /tmp/sip_ctl.sock
+```
+
+The server creates a Unix stream socket at `PATH` (stale file removed, mode `0600`, removed on exit). Any number of clients may connect, before the call is answered or at any time later; events are broadcast to all of them. Clients that are too slow (bounded send queue overflows) are dropped; audio and transcription are never blocked.
+
+Framing: UTF-8, one JSON object per line (`\n`), both directions.
+
+| Client → server                 | Effect                                                                      |
+|---------------------------------|-----------------------------------------------------------------------------|
+| `{"type":"say","text":"..."}`   | Queue text for TTS playback into the call                                   |
+| `{"type":"hangup"}`             | End the call                                                                |
+| `{"type":"ping"}`               | Server answers `{"type":"pong"}` to that client                             |
+| invalid JSON / unknown type / empty text | `{"type":"error","message":"..."}` to that client only; connection stays open |
+
+| Server → client                                                          | Meaning                                                              |
+|--------------------------------------------------------------------------|----------------------------------------------------------------------|
+| `{"type":"hello","version":1,"call_state":"<state>"}`                    | First line on every connection                                       |
+| `{"type":"call","state":"connecting"\|"connected"\|"disconnected"}`        | Call state change; `disconnected` may carry `"reason"`               |
+| `{"type":"transcript","text":"...","start":0.0,"end":1.0}`               | One per recognised remote-party segment (seconds since call start)   |
+| `{"type":"tts","state":"queued"\|"done","text":"..."}`                   | Per utterance (also the greeting); `done` when its audio was consumed by the call |
+| `{"type":"bye"}`                                                         | Last line before the server closes the connections at call end       |
+
+### `control-attach` — Bridge to a Control Socket
+
+```bash
+python -m sipstuff.cli control-attach --socket /tmp/sip_ctl.sock [--wait 30]
+# fastest start (skips the CLI module): python -m sipstuff.control_attach --socket ...
+```
+
+Stdlib-only bridge for `kubectl exec`-style use without a TTY: retries until the socket exists (up to `--wait` seconds, default 30), copies stdin lines to the socket and socket lines to stdout (flushed per line, nothing else on stdout; diagnostics on stderr). On stdin EOF it stops sending but keeps relaying until the socket closes. Exit code 0 when the socket closed, 2 if it never appeared. The path does not import pjsua2, torch or whisper.
 
 ### `callee_autoanswer` — Auto-Answer Incoming Calls
 
@@ -1128,6 +1166,7 @@ All settings can be set via `SIP_` prefixed environment variables:
 | `SIP_STT_OPENVINO_DEVICE` | `stt.openvino_device` |
 | `SIP_STT_DATA_DIR`    | `stt.data_dir`        |
 | `SIP_LIVE_TRANSCRIBE` | `stt.live_transcribe` |
+| `SIP_CONTROL_SOCKET` | `call --control-socket` (CLI option only, not a config field) |
 
 **VAD:**
 
@@ -1218,6 +1257,8 @@ Non-standard formats (stereo, different bit depths/rates) will produce warnings 
 | `sip_media.py`      | `SilenceDetector`, `AudioStreamPort`, `TranscriptionPort` — PJSUA2 `AudioMediaPort` subclasses                                                                                            |
 | `sip_account.py`    | `SipAccount(pj.Account)` base, `SipCallerAccount` (incoming-call rejection), `SipCalleeAccount` (auto-answer dispatch)                                                                    |
 | `sip_callee.py`     | `SipCallee(SipEndpoint)` — incoming call handling orchestration                                                                                                                           |
+| `control_socket.py` | `ControlSocketServer`: Unix-socket JSON-lines control interface for `call --control-socket` |
+| `control_attach.py` | Stdlib-only stdin/stdout bridge to a control socket (`control-attach` subcommand) |
 | `sip_types.py`      | `CallResult` dataclass, `SipCallError`, `WavInfo`                                                                                                                                         |
 | `sip_caller.py`     | Legacy module (retained for imports)                                                                                                                                                      |
 | `sipconfig.py`      | Pydantic v2 config models (`SipEndpointConfig`, `SipCallerConfig`, `SipCalleeConfig`) with YAML / env / override loading                                                                  |
@@ -1235,7 +1276,7 @@ Non-standard formats (stereo, different bit depths/rates) will produce warnings 
 | `training/`         | Voice training utilities: `record_dataset.py`, `record_gui.py` (standalone, not in CLI) — see [training README](https://github.com/vroomfondel/sipstuff/blob/main/sipstuff/training/README.md)                                              |
 
 ![Audio device enumeration (sounddevice input/output devices)](https://raw.githubusercontent.com/vroomfondel/sipstuff/main/Bildschirmfoto_2026-02-22_12-08-06.png)
-| `cli.py` | CLI entry point with seven subcommands |
+| `cli.py` | CLI entry point with eight subcommands |
 | `example_config.yaml` | Sample configuration file |
 | `dist_scripts/install_pjsip.sh` | Build script for PJSIP with Python bindings (default: 2.18) |
 
@@ -1279,7 +1320,7 @@ make pypibuild        # hatch build --clean
 pytest tests/ -v
 ```
 
-Tests cover config validation (SipConfig, CallConfig, SipCallerConfig, NatConfig), config loading (YAML, env vars, overrides priority), WAV validation, and mocked PJSUA2 caller behavior including endpoint lifecycle, context manager, STUN/ICE/TURN config application, and public_address handling. No real SIP server needed.
+Tests cover config validation (SipConfig, CallConfig, SipCallerConfig, NatConfig), config loading (YAML, env vars, overrides priority), WAV validation, and mocked PJSUA2 caller behavior including endpoint lifecycle, context manager, STUN/ICE/TURN config application, and public_address handling. No real SIP server needed. `tests/test_control_socket.py` covers the control-socket server and the `control-attach` bridge without a SIP stack.
 
 ## CI Pipeline (GitHub Actions)
 

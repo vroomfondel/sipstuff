@@ -15,6 +15,8 @@ import os
 import readline
 import sys
 import threading
+from collections import deque
+from collections.abc import Callable
 from queue import Empty, Queue
 from typing import Optional
 
@@ -90,7 +92,25 @@ class LiveTTSProducer:
         self._thread: Optional[threading.Thread] = None
         self._running = False
         self._engine: TtsEngine | None = None
+        self.on_event: Callable[[str, str], None] | None = None
+        self._played: "deque[str]" = deque()
         self._log = logger.bind(classname="LiveTTSProducer")
+
+    def _emit(self, state: str, text: str) -> None:
+        if self.on_event is None:
+            return
+        try:
+            self.on_event(state, text)
+        except Exception as exc:
+            self._log.error(f"TTS event callback failed: {exc}")
+
+    def notify_played(self) -> None:
+        """Report that the consumer reached the end of the oldest synthesized utterance (``"done"`` event)."""
+        try:
+            text = self._played.popleft()
+        except IndexError:
+            return
+        self._emit("done", text)
 
     def start(self) -> None:
         """Load the TTS engine and start the producer thread."""
@@ -118,6 +138,7 @@ class LiveTTSProducer:
         if not text.strip():
             return
         self._log.info(f'TTS-Auftrag: "{text}"')
+        self._emit("queued", text)
         self.text_queue.put(text)
 
     def stop(self) -> None:
@@ -175,6 +196,7 @@ class LiveTTSProducer:
                 pcm = (np.clip(audio, -1.0, 1.0) * 32767.0).astype("<i2")
                 remainder = emit(np.concatenate((remainder, pcm)))
         finally:
+            self._played.append(text)
             if len(remainder):
                 padded = np.zeros(SAMPLES_PER_FRAME, dtype="<i2")
                 padded[: len(remainder)] = remainder
@@ -211,17 +233,25 @@ class TTSMediaPort(pj.AudioMediaPort):  # type: ignore[misc]
     receives valid audio.
     """
 
-    def __init__(self, audio_queue: "Queue[bytes]", num_frames_silence: int = 8):
+    def __init__(
+        self,
+        audio_queue: "Queue[bytes]",
+        num_frames_silence: int = 8,
+        on_eos: Callable[[], None] | None = None,
+    ):
         """Initialize the media port and pre-compute the silence frame.
 
         Args:
             audio_queue: Shared queue populated by ``LiveTTSProducer``.  Each
                 item is either a ``SAMPLES_PER_FRAME``-length raw PCM bytes
                 object or the ``b"__EOS__"`` sentinel.
+            num_frames_silence: Number of 20 ms frames in the silence buffer.
+            on_eos: Called when a queued ``b"__EOS__"`` sentinel is consumed (end of one utterance).
         """
         if PJSUA2_AVAILABLE:
             pj.AudioMediaPort.__init__(self)
         self.audio_queue = audio_queue
+        self._on_eos = on_eos
         self._silence = _frame_buf(b"\x00" * (SAMPLES_PER_FRAME * num_frames_silence))
 
     def onFrameRequested(self, frame: "pj.MediaFrame") -> None:  # noqa: N802
@@ -238,6 +268,9 @@ class TTSMediaPort(pj.AudioMediaPort):  # type: ignore[misc]
             chunk = self.audio_queue.get_nowait()
         except Empty:
             chunk = b"__EOS__"
+        else:
+            if chunk == b"__EOS__" and self._on_eos is not None:
+                self._on_eos()
         frame.type = pj.PJMEDIA_FRAME_TYPE_AUDIO
         frame.buf = self._silence if chunk == b"__EOS__" else _frame_buf(chunk)
 

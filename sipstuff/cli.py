@@ -50,11 +50,11 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from queue import Queue
+from typing import TYPE_CHECKING
 
 from loguru import logger
 
-from sipstuff import SipCalleeAccount, SipCaller, __version__, configure_logging, print_banner
-from sipstuff.sip_types import SipCallError
+from sipstuff import __version__, configure_logging, print_banner
 from sipstuff.sipconfig import (
     AudioDeviceConfig,
     PlaybackSequence,
@@ -67,6 +67,9 @@ from sipstuff.sipconfig import (
     VadConfig,
     WavPlayConfig,
 )
+
+if TYPE_CHECKING:
+    from sipstuff.control_socket import ControlSocketServer
 
 # ── Shared argparse helpers ────────────────────────────────────────────
 
@@ -797,6 +800,14 @@ def parse_args() -> argparse.Namespace:
         help="Enable live speech-to-text transcription of remote-party audio during the call",
     )
     call_parser.add_argument(
+        "--control-socket",
+        dest="control_socket",
+        default=os.environ.get("SIP_CONTROL_SOCKET") or None,
+        metavar="PATH",
+        help="Remote-interactive mode: Unix socket (JSON lines) to send text to speak and receive live transcripts; "
+        "implies live TTS and --live-transcribe, no console prompt (env: SIP_CONTROL_SOCKET)",
+    )
+    call_parser.add_argument(
         "--vad-silence-threshold",
         dest="vad_silence_threshold",
         type=float,
@@ -823,6 +834,13 @@ def parse_args() -> argparse.Namespace:
         type=float,
         default=None,
         help="Min seconds per transcription chunk (default: 0.5)",
+    )
+
+    # ── control-attach subcommand ───────────────────────────────────
+    ca_parser = sub.add_parser("control-attach", help="Bridge stdin/stdout to a running call's control socket")
+    ca_parser.add_argument("--socket", required=True, help="Path of the control socket")
+    ca_parser.add_argument(
+        "--wait", type=float, default=30.0, help="Seconds to wait for the socket to appear (default: 30)"
     )
 
     # ── callee_autoanswer subcommand ────────────────────────────────
@@ -1167,6 +1185,9 @@ def cmd_call(args: argparse.Namespace) -> int:
         SIP error, or unanswered call).
     """
 
+    from sipstuff.sip_caller import SipCaller
+    from sipstuff.sip_types import SipCallError
+
     overrides = _build_sip_overrides(args)
 
     # Call-specific overrides
@@ -1205,7 +1226,12 @@ def cmd_call(args: argparse.Namespace) -> int:
     # Resolve audio source into WavPlayConfig or TtsPlayConfig
     wav_path = args.wav if hasattr(args, "wav") else None
     wav_play_override: WavPlayConfig | TtsPlayConfig | None = None
-    _interactive = getattr(args, "interactive", False)
+    _control_socket: str | None = getattr(args, "control_socket", None)
+    _interactive = getattr(args, "interactive", False) or bool(_control_socket)
+
+    if _control_socket and wav_path:
+        logger.error("--control-socket cannot be combined with --wav")
+        return 1
 
     if _interactive:
         # In interactive mode, --text is the initial greeting (not pre-generated WAV)
@@ -1257,7 +1283,7 @@ def cmd_call(args: argparse.Namespace) -> int:
         device=config.stt.device,
         openvino_device=args.openvino_device or config.stt.openvino_device,
         data_dir=args.stt_data_dir or config.stt.data_dir,
-        live_transcribe=args.live_transcribe,
+        live_transcribe=args.live_transcribe or bool(_control_socket),
     )
     vad_cfg = VadConfig(
         silence_threshold=(
@@ -1281,19 +1307,34 @@ def cmd_call(args: argparse.Namespace) -> int:
         else config.tts
     )
     if _interactive:
-        from sipstuff.tts.live import CLOCK_RATE, PiperTTSProducer, interactive_console
+        from sipstuff.tts.live import CLOCK_RATE, LiveTTSProducer, interactive_console
 
         _audio_queue: Queue[bytes] = Queue(maxsize=500)
-        _tts_producer = PiperTTSProducer(
+        _tts_producer = LiveTTSProducer(
             tts_config=_tts_producer_cfg,
             audio_queue=_audio_queue,
             target_rate=CLOCK_RATE,
         )
         _tts_producer.start()
 
+    _control_server: ControlSocketServer | None = None
+    _hangup_event = threading.Event()
+    if _control_socket and _tts_producer is not None:
+        from sipstuff.control_socket import ControlSocketServer
+
+        _server = ControlSocketServer(_control_socket, on_say=_tts_producer.speak, on_hangup=_hangup_event.set)
+        _tts_producer.on_event = lambda state, text: _server.publish({"type": "tts", "state": state, "text": text})
+        _control_server = _server
+        try:
+            _server.start()
+        except OSError as exc:
+            logger.error(f"Cannot create control socket {_control_socket}: {exc}")
+            _tts_producer.stop()
+            return 1
+
     try:
         with SipCaller(config) as caller:
-            if _interactive and _tts_producer is not None:
+            if _interactive and _tts_producer is not None and not _control_socket:
                 threading.Thread(
                     target=interactive_console,
                     args=(_tts_producer,),
@@ -1309,6 +1350,9 @@ def cmd_call(args: argparse.Namespace) -> int:
                 vad=vad_cfg,
                 tts_producer=_tts_producer,
                 initial_tts_text=getattr(args, "text", None) if _interactive else None,
+                on_transcript=_control_server.publish_transcript if _control_server is not None else None,
+                on_call_state=_control_server.set_call_state if _control_server is not None else None,
+                stop_event=_hangup_event if _control_server is not None else None,
             )
             call_result = caller.last_call_result
             pjsip_logs = caller.get_pjsip_logs()
@@ -1318,6 +1362,8 @@ def cmd_call(args: argparse.Namespace) -> int:
     finally:
         if _tts_producer is not None:
             _tts_producer.stop()
+        if _control_server is not None:
+            _control_server.stop()
 
     if success:
         logger.info("Call completed successfully")
@@ -1397,6 +1443,7 @@ def cmd_callee_autoanswer(args: argparse.Namespace) -> int:
     """
     from sipstuff.audio import ensure_wav_16k_mono
     from sipstuff.autoanswer.pjsip_autoanswer_tts_n_wav import SipCalleeAutoAnswerCall
+    from sipstuff.sip_account import SipCalleeAccount
     from sipstuff.sip_callee import SipCallee
 
     overrides = _build_callee_overrides(args)
@@ -1921,6 +1968,11 @@ def main() -> int:
     Returns:
         Exit code: 0 on success, 1 on failure.
     """
+
+    if len(sys.argv) > 1 and sys.argv[1] == "control-attach":
+        from sipstuff.control_attach import main as control_attach_main
+
+        return control_attach_main(sys.argv[2:])
 
     # Initial logging + banner before arg parsing so version is always visible
     os.environ.setdefault("LOGURU_LEVEL", "INFO")

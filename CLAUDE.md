@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 SIP telephony automation toolkit: place calls via PJSIP, play WAV/TTS audio, record and transcribe responses. Designed for headless/container operation (null audio device via `audDevManager().setNullDev()`).
 
-Core package: **`sipstuff/`** — SIP library + CLI (`call`, `tts`, `stt`, `callee_autoanswer`, `callee_realtime-tts`, `callee_live-transcribe` subcommands)
+Core package: **`sipstuff/`** — SIP library + CLI (`call`, `tts`, `stt`, `callee_autoanswer`, `callee_realtime-tts`, `callee_live-transcribe`, `control-attach` subcommands)
 
 ## Build & Development Commands
 
@@ -48,6 +48,8 @@ The SIP call lifecycle is split across four core modules (formerly a single `sip
 | `tts/engines.py` | Phonon and Piper engine wrappers behind a common interface, with Phonon→Piper fallback for `engine=auto` |
 | `tts/live.py` | `LiveTTSProducer` (producer thread; `PiperTTSProducer` is a kept alias), `TTSMediaPort` (PJSIP consumer), `interactive_console()` (stdin→TTS loop), audio constants (`CLOCK_RATE`, `SAMPLES_PER_FRAME`, `BITS_PER_SAMPLE`, `CHANNEL_COUNT`) |
 | `tts/wyoming_server.py` | Wyoming TTS server for Home Assistant (`wyoming-tts` subcommand): sentence-wise streaming (`synthesize-start/chunk/stop`, `SentenceSplitter` keeps abbreviations/ordinals together and decides only once the next character is known), int16 PCM ~100 ms chunks, engine loaded once, requests serialised; needs `wyoming>=1.7.1` (imported lazily by the CLI) |
+| `control_socket.py` | `ControlSocketServer` — Unix-socket JSON-lines control interface (`say`/`hangup`/`ping` in; `hello`/`call`/`transcript`/`tts`/`bye` out) for `call --control-socket`; `--control-socket` implies live TTS + `--live-transcribe`, no console, call stays up until remote hangup/`hangup`; `make_call()` takes `on_transcript`, `on_call_state`, `stop_event` |
+| `control_attach.py` | Stdlib-only `control-attach` bridge (stdin/stdout ↔ socket); keep free of heavy imports — `sipstuff/__init__.py` exports are lazy (PEP 562) for that reason |
 | `cli.py` | Argparse CLI with subcommand handlers (`call`, `tts`, `stt`, `callee_autoanswer`, `callee_realtime-tts`, `callee_live-transcribe`, `wyoming-tts`) |
 
 ### PJSUA2 Callback Model

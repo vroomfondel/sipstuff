@@ -21,13 +21,14 @@ Typical usage::
 See ``sipstuff/README.md`` for full CLI, library, and Docker usage examples.
 """
 
+import importlib
 import os
 import sys
 from pathlib import Path
 
 __version__ = "0.0.7"
 
-from typing import Any, Callable, Dict
+from typing import TYPE_CHECKING, Any, Callable, Dict
 
 from loguru import logger as glogger
 from tabulate import tabulate
@@ -78,28 +79,72 @@ def print_banner() -> None:
     )
 
 
-from sipstuff.sip_account import SipAccount, SipCalleeAccount, SipCallerAccount
-from sipstuff.sip_call import SipCalleeCall, SipCallerCall
-from sipstuff.sip_callee import SipCallee
-from sipstuff.sip_caller import SipCaller
-from sipstuff.sip_endpoint import SipEndpoint
-from sipstuff.sip_types import CallResult, SipCallError
-from sipstuff.sipconfig import (
-    AudioDeviceConfig,
-    PauseConfig,
-    PjsipConfig,
-    PlaybackSequence,
-    RecordingConfig,
-    SipCalleeConfig,
-    SipCallerConfig,
-    SipEndpointConfig,
-    SttConfig,
-    TtsPlayConfig,
-    VadConfig,
-    WavPlayConfig,
-)
-from sipstuff.stt import SttError, transcribe_wav
-from sipstuff.tts import TtsError, TtsModelInfo, clear_tts_cache, generate_wav, load_tts_model
+if TYPE_CHECKING:
+    from sipstuff.sip_account import SipAccount, SipCalleeAccount, SipCallerAccount
+    from sipstuff.sip_call import SipCalleeCall, SipCallerCall
+    from sipstuff.sip_callee import SipCallee
+    from sipstuff.sip_caller import SipCaller
+    from sipstuff.sip_endpoint import SipEndpoint
+    from sipstuff.sip_types import CallResult, SipCallError
+    from sipstuff.sipconfig import (
+        AudioDeviceConfig,
+        PauseConfig,
+        PjsipConfig,
+        PlaybackSequence,
+        RecordingConfig,
+        SipCalleeConfig,
+        SipCallerConfig,
+        SipEndpointConfig,
+        SttConfig,
+        TtsPlayConfig,
+        VadConfig,
+        WavPlayConfig,
+    )
+    from sipstuff.stt import SttError, transcribe_wav
+    from sipstuff.tts import TtsError, TtsModelInfo, clear_tts_cache, generate_wav, load_tts_model
+
+_LAZY_MODULES: dict[str, str] = {
+    "SipAccount": "sipstuff.sip_account",
+    "SipCalleeAccount": "sipstuff.sip_account",
+    "SipCallerAccount": "sipstuff.sip_account",
+    "SipCalleeCall": "sipstuff.sip_call",
+    "SipCallerCall": "sipstuff.sip_call",
+    "SipCallee": "sipstuff.sip_callee",
+    "SipCaller": "sipstuff.sip_caller",
+    "SipEndpoint": "sipstuff.sip_endpoint",
+    "CallResult": "sipstuff.sip_types",
+    "SipCallError": "sipstuff.sip_types",
+    "AudioDeviceConfig": "sipstuff.sipconfig",
+    "PauseConfig": "sipstuff.sipconfig",
+    "PjsipConfig": "sipstuff.sipconfig",
+    "PlaybackSequence": "sipstuff.sipconfig",
+    "RecordingConfig": "sipstuff.sipconfig",
+    "SipCalleeConfig": "sipstuff.sipconfig",
+    "SipCallerConfig": "sipstuff.sipconfig",
+    "SipEndpointConfig": "sipstuff.sipconfig",
+    "SttConfig": "sipstuff.sipconfig",
+    "TtsPlayConfig": "sipstuff.sipconfig",
+    "VadConfig": "sipstuff.sipconfig",
+    "WavPlayConfig": "sipstuff.sipconfig",
+    "SttError": "sipstuff.stt",
+    "transcribe_wav": "sipstuff.stt",
+    "TtsError": "sipstuff.tts",
+    "TtsModelInfo": "sipstuff.tts",
+    "clear_tts_cache": "sipstuff.tts",
+    "generate_wav": "sipstuff.tts",
+    "load_tts_model": "sipstuff.tts",
+}
+
+
+def __getattr__(name: str) -> Any:
+    """Import public API names on first access so light entry points (``control-attach``) skip PJSIP/STT/TTS."""
+    module = _LAZY_MODULES.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(importlib.import_module(module), name)
+    globals()[name] = value
+    return value
+
 
 __all__ = [
     "__version__",
@@ -193,6 +238,9 @@ def make_sip_call(
         ValueError: If neither ``wav_file`` nor ``text`` is provided,
             or if both are provided.
     """
+    from sipstuff.sip_caller import SipCaller
+    from sipstuff.sipconfig import AudioDeviceConfig, SipCallerConfig, TtsPlayConfig, WavPlayConfig
+
     if wav_file is None and text is None:
         raise ValueError("Provide either wav_file or text")
     if wav_file is not None and text is not None:

@@ -20,9 +20,11 @@ timing, transcript, and mix-output information.
 from __future__ import annotations
 
 import os
+import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pjsua2 as pj
 
@@ -43,6 +45,9 @@ from sipstuff.sipconfig import (
     WavPlayConfig,
 )
 from sipstuff.tts.live import BITS_PER_SAMPLE, CHANNEL_COUNT, CLOCK_RATE, LiveTTSProducer, TTSMediaPort
+
+if TYPE_CHECKING:
+    from sipstuff.stt.live import TranscriptCallback
 
 
 class SipCaller(SipEndpoint):
@@ -136,6 +141,9 @@ class SipCaller(SipEndpoint):
         vad: VadConfig | None = None,
         tts_producer: LiveTTSProducer | None = None,
         initial_tts_text: str | None = None,
+        on_transcript: TranscriptCallback | None = None,
+        on_call_state: Callable[[str, str | None], None] | None = None,
+        stop_event: threading.Event | None = None,
     ) -> bool:
         """Place a SIP call, optionally play a WAV file on answer, and hang up.
 
@@ -158,6 +166,11 @@ class SipCaller(SipEndpoint):
             stt_live: STT config for live transcription.  ``None`` uses
                 ``self.config.stt_live``.
             vad: VAD config.  ``None`` uses ``self.config.vad``.
+            tts_producer: Live TTS producer; enables live TTS into the call.
+            initial_tts_text: Greeting spoken once media is ready (requires ``tts_producer``).
+            on_transcript: Callback ``(text, start_sec, end_sec)`` per live transcript segment.
+            on_call_state: Callback ``(state, reason)`` with state ``connecting`` / ``connected`` / ``disconnected``.
+            stop_event: When set, the call is hung up (checked while ringing and while waiting for remote hangup).
 
         Returns:
             ``True`` if the call was answered (and WAV played if provided).
@@ -267,24 +280,44 @@ class SipCaller(SipEndpoint):
         # Live TTS port setup (interactive mode)
         _tts_media_port: TTSMediaPort | None = None
         if tts_producer is not None:
-            _tts_media_port = TTSMediaPort(tts_producer.audio_queue)
+            _tts_media_port = TTSMediaPort(tts_producer.audio_queue, on_eos=tts_producer.notify_played)
             fmt = pj.MediaFormatAudio()
             fmt.init(pj.PJMEDIA_FORMAT_PCM, CLOCK_RATE, CHANNEL_COUNT, 20000, BITS_PER_SAMPLE)
             _tts_media_port.createPort("tts_port", fmt)
             call.set_tts_port(_tts_media_port)
             self._log.info("Live TTS media port created")
 
+        def _notify(state: str, reason: str | None = None) -> None:
+            if on_call_state is None:
+                return
+            try:
+                on_call_state(state, reason)
+            except Exception as exc:
+                self._log.error(f"Call-state callback failed: {exc}")
+
         prm = pj.CallOpParam(True)
         try:
             call.makeCall(sip_uri, prm)
         except Exception as exc:
             raise SipCallError(f"Failed to initiate call to {sip_uri}: {exc}") from exc
+        _notify("connecting")
 
         # Outer try/finally: guarantee the call is hung up even if an
         # unexpected exception occurs anywhere after makeCall.
         try:
             # Wait for answer or timeout
-            answered = call.connected_event.wait(timeout=timeout)
+            answered = False
+            _answer_deadline = time.monotonic() + timeout
+            while True:
+                _left = _answer_deadline - time.monotonic()
+                if _left <= 0:
+                    break
+                if call.connected_event.wait(timeout=min(_left, 0.25)):
+                    answered = True
+                    break
+                if stop_event is not None and stop_event.is_set():
+                    self._log.info("Stop requested before the call was answered")
+                    break
 
             if not answered or call.disconnected_event.is_set():
                 reason = call._disconnect_reason or "timeout / no answer"
@@ -306,6 +339,7 @@ class SipCaller(SipEndpoint):
                 return False
 
             self._log.info("Call answered")
+            _notify("connected")
 
             # Wait for media to be ready
             if not call.media_ready_event.wait(timeout=5):
@@ -354,6 +388,7 @@ class SipCaller(SipEndpoint):
                 _stt_thread = LiveTranscriptionThread(
                     _vad_buffer,
                     stt_config=_stt_live,
+                    on_transcript=on_transcript,
                 )
                 _stt_thread.start()
                 self._log.info("Live transcription started")
@@ -455,7 +490,10 @@ class SipCaller(SipEndpoint):
                 # No WAV — wait for remote hangup
                 try:
                     self._log.info("No WAV — waiting for remote hangup (Ctrl+C to end)")
-                    call.disconnected_event.wait()
+                    while not call.disconnected_event.wait(timeout=0.25):
+                        if stop_event is not None and stop_event.is_set():
+                            self._log.info("Stop requested — hanging up")
+                            break
                 finally:
                     call.stop_recording(_orphan_store=self._orphaned_ports)
                     call.stop_tx_recording(_orphan_store=self._orphaned_ports)
@@ -535,3 +573,4 @@ class SipCaller(SipEndpoint):
             # pjsua frees the call slot only after onCallState(DISCONNECTED) returns
             if not call.wait_inactive():
                 self._log.warning("Call still active 2s after disconnect")
+            _notify("disconnected", call._disconnect_reason or None)
