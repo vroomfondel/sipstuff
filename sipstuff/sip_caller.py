@@ -415,65 +415,29 @@ class SipCaller(SipEndpoint):
                 tts_producer.speak(initial_tts_text)
 
             if wav_info is not None:
-                # Start the looping WAV player once; wait for duration × repeats.
                 try:
-                    call.play_wav()
                     for i in range(repeat):
                         if call.disconnected_event.is_set():
                             self._log.info("Remote party hung up during playback")
                             break
 
+                        if i > 0:
+                            call.stop_wav(_orphan_store=self._orphaned_ports)
+                            if inter_delay > 0:
+                                self._log.info(f"Inter-delay: {inter_delay}s")
+                                if call.disconnected_event.wait(timeout=inter_delay):
+                                    self._log.info("Remote party hung up during inter-delay")
+                                    break
+
                         if repeat > 1:
                             self._log.info(f"Playing WAV pass ({i + 1}/{repeat})")
+                        if not call.play_wav():
+                            self._log.error(f"WAV pass {i + 1}/{repeat} could not be started")
+                            break
 
                         if call.disconnected_event.wait(timeout=wav_info.duration + 0.3):
                             self._log.info("Remote party hung up during playback")
                             break
-
-                        # Inter-delay between repeats (not after the last one)
-                        if inter_delay > 0 and i < repeat - 1:
-                            # Pause transmission so the remote side hears silence
-                            if call.wav_player is not None and call._audio_media is not None:
-                                try:
-                                    call.wav_player.stopTransmit(call._audio_media)
-                                except Exception:
-                                    pass
-                            if call.wav_player is not None and call.tx_stream_port is not None:
-                                try:
-                                    call.wav_player.stopTransmit(call.tx_stream_port)
-                                except Exception:
-                                    pass
-                            elif call.wav_player is not None and call.audio_stream_port is not None:
-                                try:
-                                    call.wav_player.stopTransmit(call.audio_stream_port)
-                                except Exception:
-                                    pass
-                            self._log.info(f"Inter-delay: {inter_delay}s")
-                            if call.disconnected_event.wait(timeout=inter_delay):
-                                self._log.info("Remote party hung up during inter-delay")
-                                break
-                            # Rewind the WAV player to the start before resuming
-                            if call.wav_player is not None:
-                                try:
-                                    call.wav_player.setPos(0)
-                                except Exception:
-                                    pass
-                            # Resume transmission for the next repeat
-                            if call.wav_player is not None and call._audio_media is not None:
-                                try:
-                                    call.wav_player.startTransmit(call._audio_media)
-                                except Exception:
-                                    pass
-                            if call.wav_player is not None and call.tx_stream_port is not None:
-                                try:
-                                    call.wav_player.startTransmit(call.tx_stream_port)
-                                except Exception:
-                                    pass
-                            elif call.wav_player is not None and call.audio_stream_port is not None:
-                                try:
-                                    call.wav_player.startTransmit(call.audio_stream_port)
-                                except Exception:
-                                    pass
 
                     # Post-delay: keep WAV player connected so RTP buffers drain
                     if post_delay > 0 and not call.disconnected_event.is_set():

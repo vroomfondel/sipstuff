@@ -345,6 +345,21 @@ def _tts_config_from_args(args: argparse.Namespace) -> TtsConfig:
     return TtsConfig.model_validate(values)
 
 
+def _tts_report(cfg: TtsConfig) -> dict[str, object]:
+    from sipstuff.tts.tts import active_tts_engine
+
+    engine = active_tts_engine(cfg)
+    used = engine.name if engine is not None else None
+    report: dict[str, object] = {"engine": cfg.engine, "engine_used": used}
+    if used == "phonon" or (used is None and cfg.engine != "piper"):
+        report["phonon_model"] = cfg.phonon_model
+        report["phonon_voice"] = cfg.phonon_voice
+        report["phonon_lang"] = cfg.phonon_lang
+    if used == "piper" or (used is None and cfg.engine != "phonon"):
+        report["piper_model"] = cfg.model
+    return report
+
+
 # ── Shared override builder ───────────────────────────────────────────
 
 
@@ -1260,16 +1275,17 @@ def cmd_call(args: argparse.Namespace) -> int:
 
     # Interactive TTS setup
     _tts_producer = None
+    _tts_producer_cfg = (
+        config.tts.model_copy(update={"model": args.piper_live_model})
+        if _interactive and getattr(args, "piper_live_model", None)
+        else config.tts
+    )
     if _interactive:
         from sipstuff.tts.live import CLOCK_RATE, PiperTTSProducer, interactive_console
 
         _audio_queue: Queue[bytes] = Queue(maxsize=500)
         _tts_producer = PiperTTSProducer(
-            tts_config=(
-                config.tts.model_copy(update={"model": args.piper_live_model})
-                if getattr(args, "piper_live_model", None)
-                else config.tts
-            ),
+            tts_config=_tts_producer_cfg,
             audio_queue=_audio_queue,
             target_rate=CLOCK_RATE,
         )
@@ -1333,8 +1349,7 @@ def cmd_call(args: argparse.Namespace) -> int:
                 "destination": args.dest,
                 "wav_file": args.wav or "(tts)",
                 "tts_text": args.text,
-                "tts_engine": config.tts.engine,
-                f"tts_model[{config.tts.model_type}]": config.tts.model,
+                "tts": _tts_report(_tts_producer_cfg) if (args.text or _interactive) else None,
                 "record_path": args.record_path,
                 "call_duration": call_result.call_duration if call_result else None,
                 "answered": call_result.answered if call_result else None,
@@ -1561,6 +1576,7 @@ def cmd_callee_realtime_tts(args: argparse.Namespace) -> int:
                 (call.call_end_time - call.call_start_time) if call.call_start_time and call.call_end_time else None
             ),
             "tts_text": args.tts_text,
+            "tts": _tts_report(callee_config.tts) if args.tts_text else None,
             "recording_duration": stt_meta.get("audio_duration"),
             "transcript": transcript_text,
             "stt": {"model": stt_cfg.model, "live_model": stt_live_cfg.model, **stt_meta},
@@ -1794,6 +1810,7 @@ def cmd_callee_live_transcribe(args: argparse.Namespace) -> int:
             ),
             "playback_wav": args.wav_file,
             "tts_text": args.tts_text,
+            "tts": _tts_report(callee_config.tts) if args.tts_text else None,
             "recording_duration": stt_meta.get("audio_duration"),
             "transcript": transcript_text,
             "stt": {"model": stt_cfg.model, "live_model": stt_live_cfg.model, **stt_meta},

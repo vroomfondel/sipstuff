@@ -25,7 +25,7 @@ import os
 import sys
 from pathlib import Path
 
-__version__ = "0.0.5"
+__version__ = "0.0.6"
 
 from typing import Any, Callable, Dict
 

@@ -219,6 +219,7 @@ class FallbackEngine:
         self._log = logger.bind(classname="FallbackEngine")
         self.name = primary.name
         self.description = f"{primary.description} (fallback: {fallback_label})"
+        self.active: TtsEngine = primary
 
     def _get_fallback(self) -> TtsEngine:
         with self._lock:
@@ -231,7 +232,8 @@ class FallbackEngine:
             return self._primary.synth(text)
         except Exception as exc:
             self._log.warning(f"{self._primary.name} synthesis failed ({exc}) — falling back")
-        return self._get_fallback().synth(text)
+        self.active = self._get_fallback()
+        return self.active.synth(text)
 
     def stream(self, text: str) -> Iterator[tuple[AudioArray, int]]:
         primary_it = self._primary.stream(text)
@@ -241,7 +243,9 @@ class FallbackEngine:
             return
         except Exception as exc:
             self._log.warning(f"{self._primary.name} streaming failed before first chunk ({exc}) — falling back")
-            yield from self._get_fallback().stream(text)
+            self.active = self._get_fallback()
+            yield from self.active.stream(text)
             return
+        self.active = self._primary
         yield first
         yield from primary_it

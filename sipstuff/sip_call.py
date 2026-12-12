@@ -260,11 +260,11 @@ class SipCallerCall(SipCall):
                 break
 
     def play_wav(self) -> bool:
-        """Start playing the configured WAV file in loop mode.
+        """Start one pass of the configured WAV file.
 
-        The player is created once and loops continuously.  Repeat
-        count and timing are managed by ``SipCaller.make_call``; the loop
-        keeps the conference port alive for clean ``stopTransmit`` teardown.
+        Creates a fresh non-looping player if none is active.  Repeat count
+        and timing are managed by ``SipCaller.make_call``, which calls
+        ``stop_wav`` before each further pass.
 
         In stereo mode, the WAV player is also routed to the TX stream port
         (right channel) so the listener hears the outgoing audio.

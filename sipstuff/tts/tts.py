@@ -37,6 +37,7 @@ from sipstuff.tts.engines import (
 __all__ = [
     "TtsError",
     "TtsModelInfo",
+    "active_tts_engine",
     "clear_tts_cache",
     "generate_wav",
     "load_tts_model",
@@ -175,6 +176,30 @@ def _piper_info(cfg: TtsConfig) -> TtsModelInfo:
     return TtsModelInfo(engine=engine, use_cuda=cfg.use_cuda, model_path=engine.model_path, data_dir=engine.data_dir)
 
 
+def _cache_key(cfg: TtsConfig) -> _CacheKey:
+    data_dir = Path(cfg.data_dir) if cfg.data_dir else PIPER_DATA_DIR
+    return (
+        cfg.engine,
+        cfg.phonon_model,
+        cfg.phonon_voice,
+        cfg.phonon_lang,
+        cfg.phonon_voice_catalog,
+        cfg.model,
+        str(data_dir),
+        cfg.use_cuda,
+    )
+
+
+def active_tts_engine(cfg: TtsConfig) -> TtsEngine | None:
+    """Return the engine that last synthesized for ``cfg``, or None if it was never loaded."""
+    with _TTS_CACHE_LOCK:
+        info = _TTS_CACHE.get(_cache_key(cfg))
+    if info is None:
+        return None
+    engine = info.engine
+    return engine.active if isinstance(engine, FallbackEngine) else engine
+
+
 def load_tts_model(cfg: TtsConfig) -> TtsModelInfo:
     """Load the configured TTS engine and return info (cached).
 
@@ -192,17 +217,7 @@ def load_tts_model(cfg: TtsConfig) -> TtsModelInfo:
         TtsError: If the selected engine cannot be loaded (``auto`` raises
             only when the Piper fallback fails as well).
     """
-    data_dir = Path(cfg.data_dir) if cfg.data_dir else PIPER_DATA_DIR
-    key: _CacheKey = (
-        cfg.engine,
-        cfg.phonon_model,
-        cfg.phonon_voice,
-        cfg.phonon_lang,
-        cfg.phonon_voice_catalog,
-        cfg.model,
-        str(data_dir),
-        cfg.use_cuda,
-    )
+    key = _cache_key(cfg)
 
     with _TTS_CACHE_LOCK:
         if key in _TTS_CACHE:
