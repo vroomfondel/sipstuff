@@ -59,13 +59,26 @@ if ! [ -d "${data_dir}" ] ; then
   mkdir -p "${data_dir}"
 fi
 
+if ! [ -d "${data_dir}/hf-cache" ] ; then
+  mkdir -p "${data_dir}/hf-cache"
+fi
+
 set +x
 
 PIPER_MODEL="${PIPER_MODEL:-de_DE-thorsten-high}"
+TTS_ENGINE="${TTS_ENGINE:-phonon}"
+
+HF_FLAGS=()
+if [ -n "${HF_TOKEN:-}" ] ; then
+  HF_FLAGS=(-v "${data_dir}/hf-cache:/hf-cache" -e HF_HOME=/hf-cache -e HF_TOKEN)
+else
+  HF_FLAGS=(-v "${data_dir}/hf-cache:/hf-cache:ro" -e HF_HOME=/hf-cache -e HF_HUB_OFFLINE=1)
+fi
 
 podman run --rm -it --userns=keep-id:uid=1200,gid=1201 \
   "${SND_DEVICE_FLAGS[@]}" \
   "${GPU_FLAGS[@]}" \
+  "${HF_FLAGS[@]}" \
   --network=host \
   --name pjsip-realtime-tts \
   -e LOG_LEVEL=3 \
@@ -78,6 +91,7 @@ podman run --rm -it --userns=keep-id:uid=1200,gid=1201 \
     --user 1004 \
     --password geheim1004 \
     --local-port 5064 \
+    --tts-engine "${TTS_ENGINE}" \
     --piper-live-model "${PIPER_MODEL}" \
     --tts-data-dir /piper-models \
     --tts-text "Willkommen! Sie sind mit dem Echtzeit-TTS-Client verbunden." \

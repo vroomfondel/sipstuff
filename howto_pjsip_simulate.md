@@ -1,6 +1,6 @@
 # TODO: PJSIP Telefonate simulieren
 
-Zusammenfassung der Konversation zur Einrichtung einer PJSIP-Testumgebung mit Asterisk, Python und Piper TTS.
+Zusammenfassung der Konversation zur Einrichtung einer PJSIP-Testumgebung mit Asterisk, Python und TTS (Phonon/Piper).
 
 ---
 
@@ -20,88 +20,116 @@ Es wurden mehrere Möglichkeiten besprochen, Python-basierte PJSIP-Telefonate zu
 
 ---
 
-## 2. Script 1: Einfacher Auto-Answer Client
+## 2. Subcommand 1: Einfacher Auto-Answer Client
 
-**Datei:** `pjsip_autoanswer.py`
+**Aufruf:** `python -m sipstuff.cli callee_autoanswer` (oder `sipstuff-cli callee_autoanswer`), Standard `--mode none`
 
 Funktionalität:
 - Registriert sich via PJSUA2 an einem SIP-Server
 - Wartet in einer Event-Loop auf eingehende Anrufe
-- Nimmt Anrufe automatisch nach konfigurierbarer Verzögerung an
-- Verbindet Audio (Mikrofon ↔ Lautsprecher)
+- Nimmt Anrufe automatisch nach konfigurierbarer Verzögerung an (`--answer-delay`, Standard 1.0 s; `--no-auto-answer` deaktiviert das)
 - Unterstützt Null-Audio-Device für headless Betrieb
 
-Konfiguration über `CONFIG`-Dict oder Umgebungsvariablen (`SIP_DOMAIN`, `SIP_USER`, `SIP_PASSWORD`, `SIP_PORT`).
+Konfiguration über CLI-Flags (`--server`, `--port`, `--user`, `--password`, `--config` für eine YAML-Datei) oder Umgebungsvariablen (`SIP_SERVER`, `SIP_PORT`, `SIP_USER`, `SIP_PASSWORD`).
 
 ---
 
-## 3. Script 2: Auto-Answer mit WAV + Piper TTS
+## 3. Subcommand 2: Auto-Answer mit WAV + TTS
 
-**Datei:** `pjsip_autoanswer_tts.py`
+**Aufruf:** `python -m sipstuff.cli callee_autoanswer --mode {none,wav,tts}`
 
 Erweiterung um Audio-Wiedergabe in den Call:
 
-- `--mode wav`: Spielt eine WAV-Datei ab (automatische Konvertierung auf 16kHz Mono 16-bit)
-- `--mode tts`: Synthetisiert Text mit **Piper TTS** in eine WAV-Datei, dann Wiedergabe
+- `--mode wav` mit `--wav-file`: Spielt eine WAV-Datei ab (automatische Konvertierung auf 16kHz Mono 16-bit)
+- `--mode tts` mit `--tts-text`: Synthetisiert Text mit der über `--tts-engine {auto,phonon,piper}` gewählten Engine in eine WAV-Datei, dann Wiedergabe
+- Optional: `--start-wav` / `--end-wav` (Start- bzw. Abschluss-Ansage vor dem Auflegen) und `--pause-before-start` / `--pause-before-content` / `--pause-before-end`
 - Nutzt `AudioMediaPlayer` von PJSUA2 zum Einspeisen in den Call-Audio-Stream
 
-Beispiel:
+TTS-Engine:
+- `--tts-engine auto` (Standard): Phonon, bei Fehlern Piper-Fallback. Das Standardmodell `hf://gradium/phonon-40m-de` ist auf Hugging Face gated und braucht `HF_TOKEN`; Modell/Stimme/Sprache über `--phonon-model`, `--phonon-voice`, `--phonon-lang`
+- `--tts-engine piper`: nur Piper. `--piper-model` erwartet einen Modellnamen (Standard `de_DE-thorsten-high`), keinen `.onnx`-Pfad. Gesucht wird `<Datenverzeichnis>/<Name>.onnx`, fehlt die Datei, wird die Stimme dort automatisch heruntergeladen. Datenverzeichnis: `--tts-data-dir` (Standard: `$PIPER_DATA_DIR` bzw. `~/.local/share/piper-voices`); `--tts-cuda` aktiviert CUDA (nur Piper)
+
+Beispiel (SIP-Zugangsdaten wie `--server`/`--user`/`--password` jeweils ergänzen):
 ```bash
-python pjsip_autoanswer_tts_n_wav.py --mode tts \
+python -m sipstuff.cli callee_autoanswer --mode tts \
     --tts-text "Willkommen!" \
-    --piper-model ./de_DE-thorsten-high.onnx
+    --tts-engine piper \
+    --piper-model de_DE-thorsten-high \
+    --tts-data-dir ./piper-models
 ```
 
 ---
 
-## 4. Script 3: Echtzeit-TTS mit Producer-Consumer Pattern
+## 4. Subcommand 3: Echtzeit-TTS mit Producer-Consumer Pattern
 
-**Datei:** `pjsip_realtime_tts.py`
+**Aufruf:** `python -m sipstuff.cli callee_realtime-tts` (Call-Handler: `sipstuff/realtime/pjsip_realtime_tts.py`)
 
 Architektur:
 ```
 ┌─────────────────┐   text_queue   ┌──────────────────┐   audio_queue   ┌──────────────┐
-│  Konsole /      │───(Strings)───>│  PiperTTSProducer │───(PCM-Chunks)─>│ TTSMediaPort │──> Call
+│  Konsole /      │───(Strings)───>│  LiveTTSProducer  │───(PCM-Chunks)─>│ TTSMediaPort │──> Call
 │  Anruf-Trigger  │                │  (eigener Thread) │                 │ (Consumer)   │
 └─────────────────┘                └──────────────────┘                 └──────────────┘
 ```
 
 Kernkomponenten:
 
-- **PiperTTSProducer** (eigener Thread): Nimmt Text-Aufträge über `text_queue` entgegen, synthetisiert mit Piper in ein In-Memory-WAV, resampled auf 16kHz, zerlegt in 20ms-Chunks, schreibt PCM-Bytes in `audio_queue`
+- **LiveTTSProducer** (eigener Thread, engine-agnostisch; `PiperTTSProducer` ist nur noch ein Alias): Nimmt Text-Aufträge über `text_queue` entgegen, synthetisiert mit der über `--tts-engine` gewählten Engine (`auto` = Phonon mit Piper-Fallback, `phonon`, `piper`), resampled auf 16kHz, zerlegt in 20ms-Chunks, schreibt PCM-Bytes in `audio_queue`
 - **TTSMediaPort** (Custom `AudioMediaPort`): PJSIP ruft alle 20ms `onFrameRequested()` auf – liest nächsten Chunk aus Queue oder liefert Stille
 - **Queue mit Backpressure**: `maxsize=500` (~10s Buffer)
 - **`speak()` ist non-blocking**: Jederzeit neuen Text einspeisen möglich
 
-Drei Modi:
+Drei Modi (SIP-Zugangsdaten wie `--server`/`--user`/`--password` jeweils ergänzen; ohne `--tts-engine piper` greift der Phonon-Standard, dessen Modell `hf://gradium/phonon-40m-de` gated ist und `HF_TOKEN` braucht):
 ```bash
 # Feste Ansage
-python pjsip_realtime_tts.py --tts-text "Willkommen!" --piper-live-model de_DE-thorsten-high
+python -m sipstuff.cli callee_realtime-tts --tts-text "Willkommen!" --tts-engine piper --piper-live-model de_DE-thorsten-high
 
 # Interaktiv (Text per Konsole eingeben → live gesprochen)
-python pjsip_realtime_tts.py --interactive --piper-live-model de_DE-thorsten-high
+python -m sipstuff.cli callee_realtime-tts --interactive --tts-engine piper --piper-live-model de_DE-thorsten-high
 
 # Beides kombiniert
-python pjsip_realtime_tts.py --tts-text "Hallo!" --interactive --piper-live-model de_DE-thorsten-high
+python -m sipstuff.cli callee_realtime-tts --tts-text "Hallo!" --interactive --tts-engine piper --piper-live-model de_DE-thorsten-high
 ```
 
 ---
 
-## 5. Podman Kube Play Stack
+## 5. Subcommand 4: Live-Transcribe
 
-**Verzeichnis:** `pjsip-stack/`
+**Aufruf:** `python -m sipstuff.cli callee_live-transcribe` (Call-Handler: `sipstuff/transcribe/pjsip_live_transcribe.py`), im Stack der Client an Extension 1001
 
-Komplettes Deployment mit `podman kube play`:
+Funktionalität:
+- Nimmt eingehende Anrufe automatisch an (`--answer-delay`, Standard 1.0 s; `--no-auto-answer` deaktiviert das)
+- Spielt optional eine Ansage ab (`--tts-text` oder `--wav-file`) und transkribiert die Gegenseite live mit Whisper (`--stt-live-model`, z.B. `base` für schnellen Start)
+- Speichert die Aufnahme nach `--wav-dir`; mit `--transcribe` wird nach dem Anruf die komplette Aufnahme mit `--stt-model` transkribiert und ein JSON-Report neben die WAV-Datei geschrieben
+
+Beispiel (SIP-Zugangsdaten wie `--server`/`--user`/`--password` jeweils ergänzen):
+```bash
+python -m sipstuff.cli callee_live-transcribe \
+    --tts-text "Bitte hinterlassen Sie eine Nachricht." \
+    --tts-engine piper --piper-model de_DE-thorsten-high --tts-data-dir ./piper-models \
+    --stt-model large-v3 --stt-live-model base --stt-language de \
+    --wav-dir ./recordings --transcribe
+```
+
+Details zum Live-Transkriptions-Ablauf: siehe `howto_pjsip_live_transcribe.md`.
+
+---
+
+## 6. Podman Kube Play Stack
+
+**Verzeichnis:** `simulate_files/`
+
+Komplettes Deployment mit `podman kube play` (alternativ `docker-compose.yml` mit `podman-compose`):
 
 ### Architektur
 ```
   LAN (Softphone)                    Pod: pjsip-stack
   ┌──────────┐          ┌──────────────────────────────────────────┐
   │ Linphone │──SIP────>│  ┌───────────┐       ┌──────────────┐   │
-  │ / Zoiper │   :5060  │  │ Asterisk  │──SIP──│ PJSIP TTS    │   │
-  │          │<──RTP────│  │ SIP-Server│       │ Client       │   │
-  │ Ext 1002 │  10000-  │  │           │       │ (Piper TTS)  │   │
-  └──────────┘  10100   │  └───────────┘       │ Ext 1001     │   │
+  │ / Zoiper │   :5060  │  │ Asterisk  │──SIP──│ sipstuff-    │   │
+  │          │<──RTP────│  │ SIP-Server│       │ Clients      │   │
+  │ Ext 1002 │  10000-  │  │           │       │ Ext 1001,    │   │
+  └──────────┘  10100   │  └───────────┘       │ 1003, 1004   │   │
                         │                      └──────────────┘   │
                         └──────────────────────────────────────────┘
 ```
@@ -110,42 +138,49 @@ Komplettes Deployment mit `podman kube play`:
 
 | Datei | Zweck |
 |-------|-------|
-| `pjsip-stack.yaml` | Podman Kube Play Definition (Pod mit 2 Containern, hostNetwork) |
-| `Containerfile.asterisk` | Asterisk Image (Debian + Asterisk + deutsche Sounds) |
-| `Containerfile.pjsip-tts` | TTS-Client Image (Python + pjsua2 + piper-tts) |
-| `asterisk/conf/pjsip.conf` | SIP-Accounts (1001=TTS, 1002=Softphone) |
-| `asterisk/conf/extensions.conf` | Wählplan (1001, 1002, *99=Echo-Test) |
-| `asterisk/conf/rtp.conf` | RTP Ports 10000–10100 |
-| `asterisk/conf/modules.conf` | chan_sip deaktiviert, nur PJSIP |
-| `pjsip-tts/entrypoint.sh` | Wartet auf Asterisk, startet TTS-Client |
+| `pjsip-stack.yaml` | Podman Kube Play Definition (Pod mit Asterisk, 3 sipstuff-Clients und einem Init-Container für das Phonon-Modell, hostNetwork) |
+| `docker-compose.yml` | Alternative zu `kube play` (`podman-compose`) |
+| `stack.sh` | Wrapper: `start`, `stop`, `logs`, `status`, `exec` |
+| `pjsip.conf` | SIP-Accounts (1001=Live-Transcribe, 1002=Softphone, 1003=Autoanswer, 1004=Realtime-TTS) |
+| `extensions.conf` | Wählplan (1001–1004, *99=Echo-Test) |
+| `rtp.conf` | RTP Ports 10000–10100 |
+| `modules.conf` | chan_sip deaktiviert, nur PJSIP |
+| `start_callee.sh`, `start_callee_autoanswer.sh`, `start_callee_realtime_tts.sh`, `start_caller.sh` | Einzelne Container standalone starten (optional `--cuda` / `--openvino`) |
+
+Asterisk läuft über das Image `docker.io/andrius/asterisk:latest`, die Clients über `xomoxcc/sipstuff:latest` (lokal per `make build`). Die Clients starten alle als `sipstuff-cli <subcommand>`; in `pjsip-stack.yaml` ohne `--tts-engine` (Standard `auto`: Phonon aus dem HF-Cache, sonst Piper-Fallback), in `docker-compose.yml` und den `start_*.sh`-Skripten über `TTS_ENGINE` (Standard `phonon` ohne Piper-Fallback, gleicher HF-Cache `hf-cache`; `auto` = Phonon mit Piper-Fallback, `piper` = nur Piper).
 
 ### SIP-Accounts
 
 | Extension | Passwort | Zweck |
 |-----------|----------|-------|
-| 1001 | geheim1001 | TTS-Client (auto-registriert) |
+| 1001 | geheim1001 | `callee_live-transcribe`-Client (auto-registriert) |
 | 1002 | geheim1002 | Externes Softphone |
+| 1003 | geheim1003 | `callee_autoanswer`-Client (TTS-Ansage, auto-registriert) |
+| 1004 | geheim1004 | `callee_realtime-tts`-Client (interaktiv, auto-registriert) |
 
 ### Schnellstart
 
 ```bash
-# 1. Piper-Modell herunterladen
-mkdir -p piper-models
-wget -P piper-models/ https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high/de_DE-thorsten-high.onnx
-wget -P piper-models/ https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high/de_DE-thorsten-high.onnx.json
+cd simulate_files
 
-# 2. Images bauen
-podman build -t localhost/asterisk-sip:latest -f Containerfile.asterisk .
-podman build -t localhost/pjsip-tts:latest   -f Containerfile.pjsip-tts .
+# 1. Piper-Modell herunterladen (stack.sh start prüft die Datei vorab)
+mkdir -p ../sipstuff_data.local/piper-models
+wget -P ../sipstuff_data.local/piper-models/ https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high/de_DE-thorsten-high.onnx
+wget -P ../sipstuff_data.local/piper-models/ https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high/de_DE-thorsten-high.onnx.json
+
+# 2. Image bauen (im Repo-Root)
+make build
 
 # 3. Stack starten
-podman kube play pjsip-stack.yaml
+./stack.sh start
 
-# 4. Testen: Softphone mit 1002/geheim1002 registrieren, dann 1001 anrufen
+# 4. Testen: Softphone mit 1002/geheim1002 registrieren, dann 1001, 1003 oder 1004 anrufen
 
 # 5. Stack stoppen
-podman kube down pjsip-stack.yaml
+./stack.sh stop
 ```
+
+Optional für Phonon: `HF_TOKEN` setzen oder `.hf-token.local` im Repo-Root anlegen (`stack.sh start` hinterlegt es als podman secret für den Init-Container, der das gated Modell in den HF-Cache lädt); ohne Token und Cache bleibt es bei Piper.
 
 ### Firewall (falls nötig)
 
@@ -160,11 +195,12 @@ sudo firewall-cmd --reload
 
 ```bash
 # Logs
+./stack.sh logs            # alle Container
+./stack.sh logs asterisk
 podman logs pjsip-stack-asterisk
-podman logs pjsip-stack-pjsip-tts
 
 # Asterisk CLI
-podman exec -it pjsip-stack-asterisk asterisk -rvvv
+./stack.sh exec            # entspricht: podman exec -it pjsip-stack-asterisk asterisk -rvvv
 # > pjsip show endpoints
 # > pjsip show registrations
 # > core show channels
@@ -177,9 +213,10 @@ podman exec -it pjsip-stack-asterisk asterisk -rvvv
 | Paket | Zweck |
 |-------|-------|
 | `pjsua2` | Python-Bindings für PJSIP |
-| `piper-tts` | Offline Text-to-Speech |
+| `ptts` (Phonon) | Standard-TTS-Engine (Modell `hf://gradium/phonon-40m-de` gated, `HF_TOKEN` nötig) |
+| `piper-tts` | Offline Text-to-Speech (Fallback bzw. `--tts-engine piper`) |
 | `onnxruntime` | Runtime für Piper-Modelle |
-| Piper `.onnx` Modell | z.B. `de_DE-thorsten-high` (deutsche Stimme) |
+| Piper-Modell | Name z.B. `de_DE-thorsten-high` (deutsche Stimme), wird als `.onnx` im `--tts-data-dir` abgelegt |
 | Podman | Container-Runtime |
 | Asterisk | SIP-Server |
 
@@ -187,8 +224,8 @@ podman exec -it pjsip-stack-asterisk asterisk -rvvv
 
 ## Offene Punkte / Nächste Schritte
 
-- [ ] Piper-Modell herunterladen und testen
-- [ ] Container-Images bauen
+- [ ] Piper-Modell herunterladen und testen (ggf. Phonon-Modell mit `HF_TOKEN`)
+- [ ] Container-Image bauen (`make build`)
 - [ ] Stack starten und mit Softphone testen
 - [ ] Ggf. STT (Speech-to-Text) ergänzen für bidirektionale Kommunikation
 - [ ] Ggf. weitere SIP-Accounts anlegen

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # ==============================================================
-# PJSIP Stack – Asterisk + Realtime TTS Client
+# PJSIP Stack – Asterisk + sipstuff Callee Clients
 # ==============================================================
 # Wrapper für podman kube play mit pjsip-stack.yaml.
 #
 # Verwendung:
 #   ./stack.sh start   – Pod + Container starten
 #   ./stack.sh stop    – Pod + Container entfernen
-#   ./stack.sh logs    – Logs aller Container anzeigen
+#   ./stack.sh logs    – Logs anzeigen (all|asterisk|transcribe|autoanswer|realtime|init)
 #   ./stack.sh status  – Status des Pods anzeigen
-#   ./stack.sh exec    – Asterisk CLI öffnen
+#   ./stack.sh exec    – Asterisk CLI öffnen (optional: Shell in einem Client-Container)
 # ==============================================================
 
 set -euo pipefail
@@ -21,7 +21,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 ASTERISK_NAME="${POD_NAME}-asterisk"
-TTS_NAME="${POD_NAME}-pjsip-tts"
+TRANSCRIBE_NAME="${POD_NAME}-pjsip-autoanswer-transcribe"
+AUTOANSWER_NAME="${POD_NAME}-pjsip-autoanswer"
+REALTIME_NAME="${POD_NAME}-pjsip-realtime-tts"
+INIT_NAME="${POD_NAME}-phonon-model-fetch"
 
 # Piper TTS (für Pre-Flight-Check)
 PIPER_MODEL_DIR="${SCRIPT_DIR}/../sipstuff_data.local/piper-models"
@@ -64,6 +67,16 @@ prepare_hf() {
     fi
 }
 
+resolve_container() {
+    case "$1" in
+        asterisk)                    echo "$ASTERISK_NAME" ;;
+        transcribe|1001|tts)         echo "$TRANSCRIBE_NAME" ;;
+        autoanswer|1003)             echo "$AUTOANSWER_NAME" ;;
+        realtime|1004)               echo "$REALTIME_NAME" ;;
+        *)                           return 1 ;;
+    esac
+}
+
 wait_for_asterisk() {
     echo "Warte auf Asterisk (${SIP_DOMAIN}:5060)..."
     local max_retries=30
@@ -96,7 +109,9 @@ cmd_start() {
     echo "=== Stack gestartet ==="
     echo "  Pod:       ${POD_NAME}"
     echo "  Asterisk:  ${ASTERISK_NAME}"
-    echo "  TTS:       ${TTS_NAME}"
+    echo "  1001:      ${TRANSCRIBE_NAME}"
+    echo "  1003:      ${AUTOANSWER_NAME}"
+    echo "  1004:      ${REALTIME_NAME}"
     echo ""
     echo "Softphone mit 1002/geheim1002 registrieren, dann 1001 anrufen."
 }
@@ -112,10 +127,12 @@ cmd_stop() {
 cmd_logs() {
     local target="${1:-all}"
     case "$target" in
-        asterisk) podman logs -f "$ASTERISK_NAME" ;;
-        tts)      podman logs -f "$TTS_NAME" ;;
-        all)      podman pod logs -f "$POD_NAME" ;;
-        *)        echo "Verwendung: $0 logs [all|asterisk|tts]"; exit 1 ;;
+        all)                             podman pod logs -f "$POD_NAME" ;;
+        init)                            podman logs -f "$INIT_NAME" ;;
+        *)
+            local name
+            name="$(resolve_container "$target")" || { echo "Verwendung: $0 logs [all|asterisk|transcribe|autoanswer|realtime|init]"; exit 1; }
+            podman logs -f "$name" ;;
     esac
 }
 
@@ -126,7 +143,14 @@ cmd_status() {
 }
 
 cmd_exec() {
-    podman exec -it "$ASTERISK_NAME" asterisk -rvvv
+    local target="${1:-asterisk}"
+    local name
+    name="$(resolve_container "$target")" || { echo "Verwendung: $0 exec [asterisk|transcribe|autoanswer|realtime]"; exit 1; }
+    if [[ "$name" == "$ASTERISK_NAME" ]]; then
+        podman exec -it "$name" asterisk -rvvv
+    else
+        podman exec -it "$name" bash
+    fi
 }
 
 # ---- Main ----------------------------------------------------
@@ -136,15 +160,15 @@ case "${1:-}" in
     stop)   cmd_stop ;;
     logs)   cmd_logs "${2:-all}" ;;
     status) cmd_status ;;
-    exec)   cmd_exec ;;
+    exec)   cmd_exec "${2:-asterisk}" ;;
     *)
         echo "Verwendung: $0 {start|stop|logs|status|exec}"
         echo ""
         echo "  start   – Pod + Container starten (podman kube play)"
         echo "  stop    – Pod + Container entfernen (podman kube down)"
-        echo "  logs    – Logs anzeigen (optional: logs asterisk|tts)"
+        echo "  logs    – Logs anzeigen (all|asterisk|transcribe|autoanswer|realtime|init; tts = transcribe)"
         echo "  status  – Pod-Status anzeigen"
-        echo "  exec    – Asterisk CLI öffnen"
+        echo "  exec    – Asterisk CLI öffnen (exec transcribe|autoanswer|realtime: Shell im Client)"
         exit 1
         ;;
 esac

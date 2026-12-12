@@ -60,19 +60,33 @@ if ! [ -d "${data_dir}" ] ; then
   mkdir -p "${data_dir}"
 fi
 
+if ! [ -d "${data_dir}/hf-cache" ] ; then
+  mkdir -p "${data_dir}/hf-cache"
+fi
+
 set +x
 
 PIPER_MODEL="${PIPER_MODEL:-de_DE-thorsten-high}"
+TTS_ENGINE="${TTS_ENGINE:-phonon}"
+
+HF_FLAGS=(-e HF_HOME=/data/hf-cache)
+if [ -n "${HF_TOKEN:-}" ] ; then
+  HF_FLAGS+=(-e HF_TOKEN)
+else
+  HF_FLAGS+=(-e HF_HUB_OFFLINE=1)
+fi
 
 podman run --network=host -it --rm \
   --userns=keep-id:uid=1200,gid=1201 \
   "${SND_DEVICE_FLAGS[@]}" \
   "${GPU_FLAGS[@]}" \
+  "${HF_FLAGS[@]}" \
   -v "${data_dir}:/data" \
   "${sipstuff_image}" \
   python3 -m sipstuff.cli call \
   --stt-data-dir /data/whisper-models \
   --tts-data-dir /data/piper-models \
+  --tts-engine "${TTS_ENGINE}" \
   --piper-model "${PIPER_MODEL}" \
   --server 127.0.0.1 \
   --port 5060 \

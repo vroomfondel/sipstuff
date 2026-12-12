@@ -39,6 +39,9 @@ services:
         condition: service_healthy
     environment:
       LOG_LEVEL: "3"
+      HF_HOME: /hf-cache
+      HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-1}"
+      HF_TOKEN: "${HF_TOKEN:-}"
       # PulseAudio:
       # PULSE_SERVER: unix:/run/user/1200/pulse/native
     # --- GPU: uncomment ONE of the following sections ---
@@ -62,6 +65,7 @@ services:
       - ../sipstuff/transcribe/pjsip_live_transcribe.py:/app/sipstuff/transcribe/pjsip_live_transcribe.py:ro
       - ../sipstuff/autoanswer/pjsip_autoanswer_tts_n_wav.py:/app/sipstuff/autoanswer/pjsip_autoanswer_tts_n_wav.py:ro
       - ../sipstuff_data.local/piper-models:/piper-models:ro
+      - ../sipstuff_data.local/hf-cache:/hf-cache
       - ../sipstuff_data.local/whisper-models:/whisper-models:ro
       - ../sipstuff_data.local/recordings_callee:/recordings
     command: >-
@@ -70,6 +74,7 @@ services:
         --user 1001
         --password geheim1001
         --local-port 5062
+        --tts-engine ${TTS_ENGINE:-phonon}
         --piper-model de_DE-thorsten-high
         --tts-data-dir /piper-models
         --tts-text "Willkommen! Sie sind mit dem automatischen Anrufbeantworter verbunden. ... Bitte hinterlassen Sie eine Nachricht nach dem Signalton."
@@ -93,6 +98,9 @@ services:
         condition: service_healthy
     environment:
       LOG_LEVEL: "3"
+      HF_HOME: /hf-cache
+      HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-1}"
+      HF_TOKEN: "${HF_TOKEN:-}"
       # PulseAudio:
       # PULSE_SERVER: unix:/run/user/1200/pulse/native
     # --- GPU: uncomment ONE of the following sections ---
@@ -114,6 +122,7 @@ services:
       # - /run/user/1000/pulse:/run/user/1200/pulse
       - ../sipstuff/autoanswer/pjsip_autoanswer_tts_n_wav.py:/app/sipstuff/autoanswer/pjsip_autoanswer_tts_n_wav.py:ro
       - ../sipstuff_data.local/piper-models:/piper-models:ro
+      - ../sipstuff_data.local/hf-cache:/hf-cache
     command: >-
       sipstuff-cli callee_autoanswer
         --server 127.0.0.1
@@ -121,6 +130,7 @@ services:
         --password geheim1003
         --local-port 5063
         --mode tts
+        --tts-engine ${TTS_ENGINE:-phonon}
         --piper-model de_DE-thorsten-high
         --tts-data-dir /piper-models
         --tts-text "Willkommen! Sie sind mit dem automatischen Anrufbeantworter verbunden."
@@ -139,6 +149,9 @@ services:
         condition: service_healthy
     environment:
       LOG_LEVEL: "3"
+      HF_HOME: /hf-cache
+      HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-1}"
+      HF_TOKEN: "${HF_TOKEN:-}"
       # PulseAudio:
       # PULSE_SERVER: unix:/run/user/1200/pulse/native
     # --- GPU: uncomment ONE of the following sections ---
@@ -160,6 +173,7 @@ services:
       # - /run/user/1000/pulse:/run/user/1200/pulse
       - ../sipstuff/realtime/pjsip_realtime_tts.py:/app/sipstuff/realtime/pjsip_realtime_tts.py:ro
       - ../sipstuff_data.local/piper-models:/piper-models:ro
+      - ../sipstuff_data.local/hf-cache:/hf-cache
       - ../sipstuff_data.local/whisper-models:/whisper-models:ro
     command: >-
       sipstuff-cli callee_realtime-tts
@@ -167,6 +181,7 @@ services:
         --user 1004
         --password geheim1004
         --local-port 5064
+        --tts-engine ${TTS_ENGINE:-phonon}
         --piper-live-model de_DE-thorsten-high
         --tts-data-dir /piper-models
         --tts-text "Willkommen! Sie sind mit dem Echtzeit-TTS-Client verbunden."
