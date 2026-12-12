@@ -12,6 +12,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    # job level: a skipped run (failed tests) must not cancel a running build; one group per matrix variant (own tags)
+    concurrency:
+      group: ${{ github.workflow }}-cuda-${{ matrix.install_cuda }}-openvino-${{ matrix.install_openvino }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
