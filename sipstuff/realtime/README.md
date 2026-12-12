@@ -1,7 +1,7 @@
 # sipstuff/realtime — Real-Time TTS Streaming over SIP
 
 This subpackage implements a PJSIP-based SIP client that auto-answers incoming calls and streams
-Piper TTS audio into them in real time, using a Producer-Consumer architecture.
+TTS audio (Phonon by default, Piper as fallback or by choice) into them in real time, using a Producer-Consumer architecture.
 
 The script registers at a SIP server, waits for inbound calls, accepts them automatically, and
 immediately feeds synthesised speech into the call audio media — all without any sound hardware
@@ -27,7 +27,7 @@ immediately feeds synthesised speech into the call audio media — all without a
 
 - Register a SIP account and listen for incoming calls.
 - On each incoming call, automatically answer after a configurable delay.
-- Stream Piper TTS output (synthesised from arbitrary text) directly into the call audio in near-real time.
+- Stream live TTS output (Phonon, Piper fallback; synthesised from arbitrary text) directly into the call audio in near-real time.
 - Optionally accept live text input from the terminal during an active call (interactive mode).
 - Run headlessly in containers — no real audio device required.
 
@@ -39,22 +39,22 @@ The core design separates synthesis (slow, I/O-bound) from audio delivery (hard 
 
 ```
 ┌──────────────────────┐     Queue[bytes]     ┌──────────────────────┐     PJSIP media
-│   PiperTTSProducer   │ ───── PCM chunks ──> │    TTSMediaPort      │ ──────────────> Call / Remote Party
+│   LiveTTSProducer    │ ───── PCM chunks ──> │    TTSMediaPort      │ ──────────────> Call / Remote Party
 │   (Producer Thread)  │                       │    (Consumer)        │
 │                       │                       │                      │
 │  text_queue (str)    │                       │  onFrameRequested()  │
-│  → Piper Python API  │                       │  called every 20 ms  │
-│  → WAV → resample    │                       │  pulls next chunk or │
+│  → TTS engine (auto) │                       │  called every 20 ms  │
+│  → resample to 16 kHz│                       │  pulls next chunk or │
 │  → 20 ms PCM chunks  │                       │  sends silence       │
 │  → audio_queue.put() │                       │                      │
 └──────────────────────┘                       └──────────────────────┘
          ↑
          │ producer.speak("Hello!")
          │
-  ┌──────────────────┐
-  │  SipCallee        │  ← onIncomingCall()  →  auto-answer after delay
-  │  RealtimeTtsCall  │  ← on_media_active()  → wires TTSMediaPort to call
-  └──────────────────┘
+  ┌───────────────────────────┐
+  │  SipCallee                │  ← SipCalleeAccount.onIncomingCall() → auto-answer after delay
+  │  SipCalleeRealtimeTtsCall │  ← on_media_active()  → wires TTSMediaPort to call
+  └───────────────────────────┘
          ↑
   interactive_console()  (optional, separate thread)
   reads stdin → producer.speak()
@@ -62,8 +62,8 @@ The core design separates synthesis (slow, I/O-bound) from audio delivery (hard 
 
 **Data flow summary:**
 
-1. `PiperTTSProducer.speak(text)` enqueues the text string into an internal `text_queue`.
-2. The producer thread dequeues the text, synthesizes it via the Piper Python API (`PiperVoice.synthesize()`), resamples from Piper's native rate (typically 22050 Hz) to 16000 Hz, and slices the PCM data into 320-sample (20 ms) chunks, placing each into the shared `audio_queue`.
+1. `LiveTTSProducer.speak(text)` enqueues the text string into an internal `text_queue`.
+2. The producer thread dequeues the text, synthesizes it with the engine selected by `--tts-engine` (`auto` = Phonon with Piper fallback, `phonon`, `piper`), resamples from the engine's native rate (Phonon 24 kHz, Piper typically 22050 Hz) to 16000 Hz, and slices the PCM data into 320-sample (20 ms) chunks, placing each into the shared `audio_queue`.
 3. A sentinel value `b"__EOS__"` (End-of-Speech) is enqueued after each utterance.
 4. PJSIP calls `TTSMediaPort.onFrameRequested()` every 20 ms; the port pops one chunk from the queue. If the queue is empty or the EOS marker is encountered, silence is returned instead.
 5. The audio flows from `TTSMediaPort` into the active call via `startTransmit(aud_med)`.
@@ -79,49 +79,59 @@ The core design separates synthesis (slow, I/O-bound) from audio delivery (hard 
 | Bits per sample   | 16                | S16_LE (signed 16-bit little-endian)  |
 | Channels          | 1 (mono)          |                                       |
 | Queue buffer      | 500 chunks max    | ~10 s of audio headroom               |
-| Piper output rate | typically 22050 Hz| Resampled automatically to 16 kHz     |
+| Engine output rate| Phonon 24 kHz, Piper typically 22050 Hz | Resampled automatically to 16 kHz |
 
 ---
 
 ## Classes
 
-### `PiperTTSProducer` and `TTSMediaPort`
+### `LiveTTSProducer` and `TTSMediaPort`
 
-These core classes have been extracted to `sipstuff/tts/live.py` for reuse across the package. See the [sipstuff/tts/ README section](../README.md#live-tts-streaming-ttslive) for full documentation.
+`LiveTTSProducer` is engine-agnostic (`PiperTTSProducer` remains only as a backwards-compatible alias). These core classes have been extracted to `sipstuff/tts/live.py` for reuse across the package. See the [sipstuff/tts/ README section](../README.md#live-tts-streaming-ttslive) for full documentation.
 
 This module imports them as:
 
 ```python
-from sipstuff.tts.live import PiperTTSProducer, TTSMediaPort, interactive_console, CLOCK_RATE, BITS_PER_SAMPLE, CHANNEL_COUNT
+from sipstuff.tts.live import LiveTTSProducer, TTSMediaPort, interactive_console, CLOCK_RATE, BITS_PER_SAMPLE, CHANNEL_COUNT
 ```
 
 ---
 
-### `RealtimeTtsCall`
+### `SipCalleeRealtimeTtsCall`
 
-**Role:** `CalleeCall` subclass. Bridges the PJSIP call lifecycle to the TTS system by wiring a `TTSMediaPort` to the call's audio media.
+**Role:** `SipCalleeCall` subclass (`sipstuff.sip_call`). Bridges the PJSIP call lifecycle to the TTS system by wiring a `TTSMediaPort` to the call's audio media. Optionally plays a WAV sequence first, live-transcribes the remote party (RX), records RX/TX audio and streams RX audio to a Unix socket or local sound device.
 
 **Constructor parameters:**
 
 | Parameter | Type | Description |
 |---|---|---|
-| `account` | `CalleeAccount` | Owning account |
+| `account` | `SipCalleeAccount` | Owning account |
 | `call_id` | `int` | PJSIP call ID |
 | `audio_queue` | `Queue[bytes]` | Shared PCM queue (keyword-only) |
-| `tts_producer` | `PiperTTSProducer` | Producer to use for initial text (keyword-only) |
-| `initial_text` | `str \| None` | Text spoken immediately when media becomes active (keyword-only) |
+| `tts_producer` | `LiveTTSProducer` | Producer used to speak the initial text (keyword-only) |
+| `initial_text` | `str \| None` | Text spoken once media is active and after any WAV sequence; `None` skips TTS (keyword-only, default `None`) |
+| `sequence` | `PlaybackSequence \| None` | WAV segments played before `initial_text` (keyword-only, default empty sequence) |
+| `audio_buffer` | `VADAudioBuffer \| None` | VAD buffer for live RX transcription; `None` disables it (keyword-only) |
+| `wav_recorder_rx` | `WavRecorder \| None` | Recorder for RX (remote) audio (keyword-only) |
+| `wav_recorder_tx` | `WavRecorder \| None` | Recorder for TX (local) audio (keyword-only) |
+| `audio` | `AudioDeviceConfig \| None` | Socket streaming / local playback settings; defaults to `AudioDeviceConfig()` (keyword-only) |
+| `on_call_ended` | `Callable[[SipCalleeRealtimeTtsCall], None] \| None` | Callback run in a background thread after disconnect (keyword-only) |
 
-**Key callback:**
+**Attributes set by the caller (CLI):** `call_stt`, `call_tracking_id`; set by the call itself: `call_start_time`, `call_end_time`.
+
+**Hooks and methods:**
 
 | Method | Behaviour |
 |---|---|
-| `on_media_active(audio_media, media_idx)` | Creates a `TTSMediaPort`, initialises a `MediaFormatAudio` via `fmt.init(pj.PJMEDIA_FORMAT_PCM, 16000, 1, 20000, 16)` (never set fields manually — see note below), calls `startTransmit` to feed TTS audio into the call, and invokes `tts_producer.speak(initial_text)` if an initial text was configured. Appends the media port to `orphan_store` for safe PJSIP cleanup. |
+| `on_media_active(audio_media, media_idx)` | Optionally wires a `TranscriptionPort` (RX, when `audio_buffer` is set), a `RecordingPort` (TX, when `wav_recorder_tx` is set) and an `AudioStreamPort` (when `audio.socket_path` or `audio.play_audio` is set). Then creates a `TTSMediaPort`, initialises a `MediaFormatAudio` via `fmt.init(pj.PJMEDIA_FORMAT_PCM, CLOCK_RATE, CHANNEL_COUNT, 20000, BITS_PER_SAMPLE)` (never set fields manually — see note below) and calls `startTransmit` to feed TTS audio into the call. If a WAV sequence is configured it is played in a background thread first (then `initial_text` is spoken); otherwise `tts_producer.speak(initial_text)` is called directly. Ports are appended to `orphan_store` for safe PJSIP cleanup. |
+| `_playback_sequence(media_idx)` | Non-daemon thread: registers with PJSIP, plays the sequence via `AudioPlayer`, cleans up TTS temp files, then speaks `initial_text` if the call is still connected. |
+| `on_disconnected()` | Stops the player, closes the stream port and WAV recorders, and starts `on_call_ended` in a background thread. |
 
 ---
 
-### `CalleeAccount` and `SipCallee`
+### `SipCalleeAccount` and `SipCallee`
 
-SIP account registration and incoming call dispatch are handled by the shared `SipCallee` framework from `sipstuff.sip_callee`. `main()` passes a `call_factory` function that creates `RealtimeTtsCall` instances for each incoming call. `SipCallee` manages auto-answer, answer delay, and the PJSIP event loop.
+SIP account registration and incoming call dispatch are handled by the shared callee framework: `SipCallee` (`sipstuff.sip_callee`, built from a `SipCalleeConfig`) creates a `SipCalleeAccount` (`sipstuff.sip_account`) that applies auto-answer and `answer_delay` and invokes the `call_factory` `(account, call_id) -> SipCalleeCall` for each incoming call. The `callee_realtime-tts` handler `cmd_callee_realtime_tts()` in `sipstuff/cli.py` starts the `LiveTTSProducer`, defines a `call_factory` that builds one `SipCalleeRealtimeTtsCall` per call (with its own VAD buffer, live STT thread and WAV recorders, sharing the producer, queue and pre-loaded STT model), optionally starts the `interactive_console` thread and runs `SipCallee.run()`.
 
 ### PJSIP Threading and MediaFormat Notes
 
@@ -161,12 +171,10 @@ Note: the console thread is a daemon thread; it does not block program shutdown.
 
 ## CLI Arguments and Usage
 
-Run the script directly:
+Run via the CLI subcommand (also accepts the shared NAT/logging, STT, VAD, recording and audio-stream options):
 
 ```bash
-python -m sipstuff.realtime.pjsip_realtime_tts [OPTIONS]
-# or
-python sipstuff/realtime/pjsip_realtime_tts.py [OPTIONS]
+python -m sipstuff.cli callee_realtime-tts [OPTIONS]
 ```
 
 ### TTS Arguments
@@ -175,19 +183,26 @@ python sipstuff/realtime/pjsip_realtime_tts.py [OPTIONS]
 |---|---|---|---|
 | `--tts-text TEXT` | str | None | Text spoken immediately when a call is answered |
 | `--interactive` | flag | off | Enable interactive console mode |
-| `--piper-live-model MODEL` | str | `de_DE-thorsten-high` | Piper voice model |
+| `--tts-engine {auto,phonon,piper}` | str | `auto` | `auto` = Phonon with Piper fallback, `phonon` = Phonon only, `piper` = Piper only (env: `SIP_TTS_ENGINE`) |
+| `--phonon-model MODEL` | str | `hf://gradium/phonon-40m-de` | Phonon model (gated on Hugging Face: needs `HF_TOKEN` or `hf auth login`) |
+| `--phonon-voice VOICE` | str | `Anton` | Phonon voice |
+| `--phonon-lang LANG` | str | `de` | Phonon text-normalisation language |
+| `--phonon-voice-catalog REF` | str | ptts pin | Phonon voice catalog (`hf://owner/name[@rev]`, `voices.jsonl` or folder) |
+| `--piper-live-model MODEL` | str | `de_DE-thorsten-high` | Piper voice model; optional, only used when Piper speaks (`--tts-engine piper` or as fallback) |
+| `--tts-data-dir DIR` | str | `~/.local/share/piper-voices` | Piper voice model directory (Piper only) |
+| `--tts-cuda` | flag | off | CUDA acceleration (Piper only) |
 
 ### SIP Connection Arguments
 
-Provided by `pjsip_common.add_sip_args()`. All accept environment variable fallbacks.
+Shared with the other SIP subcommands. Flags may be given in a YAML config (`--config`) or via `SIP_*` environment variables.
 
 | Argument | Env Var | Default | Description |
 |---|---|---|---|
-| `--sip-server HOST` | `SIP_SERVER` | `127.0.0.1` | SIP server hostname or IP |
-| `--sip-user USER` | `SIP_USER` | `testuser` | SIP account username |
-| `--sip-password PASS` | `SIP_PASSWORD` | `testpassword` | SIP account password |
-| `--sip-port PORT` | `SIP_PORT` | `5060` | Local UDP port for SIP signalling |
-| `--public-ip IP` | `PUBLIC_IP` | `` | Public IP for NAT traversal (optional) |
+| `--server HOST`, `-s` | `SIP_SERVER` | - | SIP server hostname or IP |
+| `--user USER`, `-u` | `SIP_USER` | - | SIP account username |
+| `--password PASS` | `SIP_PASSWORD` | - | SIP account password |
+| `--port PORT`, `-p` | `SIP_PORT` | `5060` | SIP server port |
+| `--local-port PORT` | - | - | Local SIP bind port |
 
 ### Call Behaviour Arguments
 
@@ -195,51 +210,63 @@ Provided by `pjsip_common.add_sip_args()`. All accept environment variable fallb
 |---|---|---|
 | `--answer-delay SECONDS` | `1.0` | Seconds to wait before accepting an inbound call |
 | `--no-auto-answer` | off | Disable automatic call answering |
+| `--wav-file FILE` | None | WAV file played at call start, before `--tts-text` |
+| `--play-delay SECONDS` | `0` | Seconds to wait before that playback |
+
+### Recording, Transcription and Streaming Arguments
+
+| Argument | Description |
+|---|---|
+| `--whisper-model` / `--stt-model`, `--stt-live-model`, `--stt-backend`, `--stt-device`, `--openvino-device`, `--stt-language`, `--stt-data-dir` | Live STT of the remote party (enabled when `--whisper-model` is given) |
+| `--vad-silence-threshold`, `--vad-silence-trigger`, `--vad-max-chunk`, `--vad-min-chunk` | VAD tuning for live transcription |
+| `--wav-output`, `--wav-output-tx`, `--wav-dir`, `--no-wav` | RX/TX call recording (on by default) |
+| `--transcribe` | Transcribe the RX recording after the call and write a JSON report |
+| `--audio-socket PATH`, `--play-audio`, `--audio-device DEV` | Stream RX audio to a Unix socket / local sound device |
 
 ### Usage Examples
 
 ```bash
-# Play a fixed announcement on every incoming call:
-python -m sipstuff.realtime.pjsip_realtime_tts \
-    --sip-server 192.168.1.10 \
-    --sip-user 1001 \
-    --sip-password secret \
+# Play a fixed announcement on every incoming call (Piper only; omit the TTS flags for the Phonon default):
+python -m sipstuff.cli callee_realtime-tts \
+    --server 192.168.1.10 \
+    --user 1001 \
+    --password secret \
     --tts-text "Welcome! Please hold the line." \
-    --piper-live-model de_DE-thorsten-high
+    --tts-engine piper --piper-live-model de_DE-thorsten-high
 
 # Interactive mode — type text while on a call:
-python -m sipstuff.realtime.pjsip_realtime_tts \
-    --sip-server 192.168.1.10 \
-    --sip-user 1001 \
-    --sip-password secret \
+python -m sipstuff.cli callee_realtime-tts \
+    --server 192.168.1.10 \
+    --user 1001 \
+    --password secret \
     --interactive \
-    --piper-live-model de_DE-thorsten-high
+    --tts-engine piper --piper-live-model de_DE-thorsten-high
 
 # Combination: play an initial greeting, then accept further input:
-python -m sipstuff.realtime.pjsip_realtime_tts \
-    --sip-server 192.168.1.10 \
-    --sip-user 1001 \
-    --sip-password secret \
+python -m sipstuff.cli callee_realtime-tts \
+    --server 192.168.1.10 \
+    --user 1001 \
+    --password secret \
     --tts-text "Hello! I am ready." \
     --interactive \
-    --piper-live-model de_DE-thorsten-high
+    --tts-engine piper --piper-live-model de_DE-thorsten-high
 
 # Slow-answer mode (3-second ring before pick-up):
-python -m sipstuff.realtime.pjsip_realtime_tts \
-    --sip-server pbx.example.com \
-    --sip-user 2001 \
-    --sip-password hunter2 \
+python -m sipstuff.cli callee_realtime-tts \
+    --server pbx.example.com \
+    --user 2001 \
+    --password hunter2 \
     --answer-delay 3.0 \
     --tts-text "Thank you for calling." \
-    --piper-live-model en_US-lessac-high
+    --tts-engine piper --piper-live-model en_US-lessac-high
 
 # Using environment variables instead of CLI flags:
 export SIP_SERVER=pbx.example.com
 export SIP_USER=2001
 export SIP_PASSWORD=hunter2
-python -m sipstuff.realtime.pjsip_realtime_tts \
+python -m sipstuff.cli callee_realtime-tts \
     --tts-text "Hello from env config." \
-    --piper-live-model en_US-lessac-high
+    --tts-engine piper --piper-live-model en_US-lessac-high
 ```
 
 ---
@@ -248,12 +275,12 @@ python -m sipstuff.realtime.pjsip_realtime_tts \
 
 | Variable | Default | Description |
 |---|---|---|
-| `SIP_SERVER` | `127.0.0.1` | SIP server address (overridden by `--sip-server`) |
-| `SIP_USER` | `testuser` | SIP username (overridden by `--sip-user`) |
-| `SIP_PASSWORD` | `testpassword` | SIP password (overridden by `--sip-password`) |
-| `SIP_PORT` | `5060` | Local SIP port (overridden by `--sip-port`) |
-| `PUBLIC_IP` | `` | External IP for NAT (overridden by `--public-ip`) |
-| `LOG_LEVEL` | `3` | PJSIP internal log level (0=none … 5=verbose) |
+| `SIP_SERVER` | - | SIP server address (overridden by `--server`) |
+| `SIP_USER` | - | SIP username (overridden by `--user`) |
+| `SIP_PASSWORD` | - | SIP password (overridden by `--password`) |
+| `SIP_PORT` | `5060` | SIP server port (overridden by `--port`) |
+| `SIP_TTS_ENGINE` | `auto` | TTS engine (`auto`, `phonon`, `piper`; overridden by `--tts-engine`) |
+| `HF_TOKEN` | - | Hugging Face token for the gated default Phonon model |
 
 ---
 
@@ -264,10 +291,12 @@ python -m sipstuff.realtime.pjsip_realtime_tts \
 | Dependency | Import / Location | Role |
 |---|---|---|
 | `pjsua2` | `import pjsua2 as pj` | PJSIP Python SWIG bindings — SIP signalling, media ports, event loop |
-| `piper-tts` | `pip install piper-tts` | Text-to-speech synthesis via Python API (used by `PiperTTSProducer` in `sipstuff.tts.live`) |
-| `sipstuff.tts.live` | `from sipstuff.tts.live import PiperTTSProducer, TTSMediaPort, ...` | Live TTS producer-consumer classes and audio constants |
-| `sipstuff.sip_callee` | `from sipstuff.sip_callee import CalleeAccount, CalleeCall, SipCallee` | SIP callee framework: account registration, auto-answer, event loop |
-| `sipstuff.sipconfig` | `from sipstuff.sipconfig import add_sip_args, load_config` | Shared argparse helpers and config loading |
+| `ptts` | `pip install ptts` | Phonon TTS (default engine, 24 kHz), used by `LiveTTSProducer` in `sipstuff.tts.live` |
+| `piper-tts` | `pip install piper-tts` | Piper TTS (fallback under `--tts-engine auto`, or `--tts-engine piper`) |
+| `sipstuff.tts.live` | `from sipstuff.tts.live import LiveTTSProducer, TTSMediaPort, ...` | Live TTS producer-consumer classes and audio constants |
+| `sipstuff.sip_callee` | `from sipstuff.sip_callee import SipCallee` | SIP callee endpoint: account creation, event loop |
+| `sipstuff.sip_account` / `sipstuff.sip_call` | `SipCalleeAccount`, `SipCalleeCall` | Account with auto-answer and call factory; base incoming-call handler with `on_media_active` / `on_disconnected` hooks |
+| `sipstuff.sipconfig` | `from sipstuff.sipconfig import AudioDeviceConfig, PlaybackSequence, SipCalleeConfig` | Config models (YAML, `SIP_*` env, CLI overrides) |
 | `loguru` | `from loguru import logger` | Structured logging with class-name binding |
 
 ### Standard Library
@@ -280,10 +309,9 @@ python -m sipstuff.realtime.pjsip_realtime_tts \
 `dist_scripts/install_pjsip.sh` script handles this, and the project Dockerfile builds it in the
 `pjsip-builder` stage and copies the resulting `.so` files and Python bindings into the final image.
 
-### Piper TTS Binary
+### TTS Models
 
-`piper-tts` (≥1.4.0) is installed as a Python dependency via pip. A Piper voice model (`.onnx`
-file plus its `.onnx.json` config sidecar) must be provided separately via `--piper-live-model`.
+The default Phonon model `hf://gradium/phonon-40m-de` is gated on Hugging Face and needs `HF_TOKEN` (or `hf auth login`). Piper is only needed with `--tts-engine piper` or as the `auto` fallback; its voice model (`.onnx` plus `.onnx.json`) is auto-downloaded to the data directory, or can be selected with `--piper-live-model` (with `--tts-data-dir` for a pre-provisioned directory).
 
 ---
 
@@ -293,7 +321,7 @@ file plus its `.onnx.json` config sidecar) must be provided separately via `--pi
 sipstuff/realtime/
 ├── __init__.py                  # Empty marker (py.typed present)
 ├── py.typed                     # PEP 561 marker for mypy
-├── pjsip_realtime_tts.py        # RealtimeTtsCall, CLI entry point (interactive_console moved to tts/live.py)
+├── pjsip_realtime_tts.py        # SipCalleeRealtimeTtsCall (CLI wiring lives in cli.py: cmd_callee_realtime_tts)
 └── README.md                    # This file
 ```
 
@@ -301,16 +329,16 @@ sipstuff/realtime/
 
 | Symbol | Kind | Description |
 |---|---|---|
-| `RealtimeTtsCall` | class | `CalleeCall` subclass — wires `TTSMediaPort` to call media, fires initial TTS |
-| `interactive_console()` | re-export | Imported from `sipstuff.tts.live` (moved there for reuse by `call --interactive`) |
-| `parse_args()` | function | argparse setup; returns `argparse.Namespace` |
-| `main()` | function | Entry point: builds queue, starts producer, runs `SipCallee` event loop |
+| `SipCalleeRealtimeTtsCall` | class | `SipCalleeCall` subclass — wires `TTSMediaPort` to call media, optional WAV sequence, RX transcription/recording/streaming, fires initial TTS |
+| `SAMPLE_RATE` | int | `16000` — rate for the RX/TX media ports |
+
+Argument parsing (`callee_realtime-tts` subparser), producer/queue setup and the `SipCallee` event loop live in `sipstuff/cli.py` (`cmd_callee_realtime_tts()`); `interactive_console()` is imported from `sipstuff.tts.live`.
 
 ### Key Symbols in `sipstuff/tts/live.py` (imported by this module)
 
 | Symbol | Kind | Description |
 |---|---|---|
-| `PiperTTSProducer` | class | Producer thread — synthesises text → PCM chunks → queue |
+| `LiveTTSProducer` | class | Producer thread (`PiperTTSProducer` is a backwards-compatible alias) — synthesises text → PCM chunks → queue |
 | `TTSMediaPort` | class | PJSIP `AudioMediaPort` consumer — feeds queue chunks to call |
 | `interactive_console()` | function | Reads stdin in a loop, calls `producer.speak()` — generic, shared by callee and caller |
 | `CLOCK_RATE` | int | `16000` — audio sample rate |

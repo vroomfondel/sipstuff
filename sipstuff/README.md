@@ -1,7 +1,7 @@
 # sipstuff — Core Package Reference
 
 SIP telephony automation toolkit: place outgoing calls via PJSIP, play WAV or
-Piper TTS audio, record remote-party audio, transcribe recordings with
+TTS audio (Phonon, Piper fallback), record remote-party audio, transcribe recordings with
 faster-whisper, and stream live PCM audio over Unix domain sockets.  Designed
 for headless/container operation (null audio device, no sound card required).
 
@@ -13,16 +13,15 @@ for headless/container operation (null audio device, no sound card required).
 2. [Module Dependency Diagram](#module-dependency-diagram)
 3. [Key Classes and Functions](#key-classes-and-functions)
 4. [Public API (`__init__.py`)](#public-api-__init__py)
-5. [SIP Engine (`sip_caller.py`)](#sip-engine-sip_callerpy)
+5. [SIP Engine (`sip_caller.py`, `sip_call.py`, `sip_media.py`)](#sip-engine-sip_callerpy-sip_callpy-sip_mediapy)
 6. [Configuration (`sipconfig.py`)](#configuration-sipconfigpy)
 7. [CLI Entry Point (`cli.py`)](#cli-entry-point-clipy)
 8. [Audio Utilities (`audio.py`)](#audio-utilities-audiopy)
-9. [Shared PJSIP Helpers (`pjsip_common.py`)](#shared-pjsip-helpers-pjsip_commonpy)
-10. [Text-to-Speech (`tts/`)](#text-to-speech-tts)
-11. [Speech-to-Text (`stt/`)](#speech-to-text-stt)
-12. [Environment Variables Reference](#environment-variables-reference)
-13. [YAML Configuration Reference](#yaml-configuration-reference)
-14. [NAT Traversal](#nat-traversal)
+9. [Text-to-Speech (`tts/`)](#text-to-speech-tts)
+10. [Speech-to-Text (`stt/`)](#speech-to-text-stt)
+11. [Environment Variables Reference](#environment-variables-reference)
+12. [YAML Configuration Reference](#yaml-configuration-reference)
+13. [NAT Traversal](#nat-traversal)
 
 ---
 
@@ -31,15 +30,20 @@ for headless/container operation (null audio device, no sound card required).
 ```
 sipstuff/
 ├── __init__.py          # Public API surface, configure_logging, make_sip_call
-├── sip_caller.py        # PJSUA2 engine: SipCaller, SipCall, SipAccount, SilenceDetector, AudioStreamPort
-├── sipconfig.py         # Pydantic v2 config: SipCallerConfig, load_config (YAML / env / overrides)
+├── sip_endpoint.py      # SipEndpoint (PJSUA2 endpoint lifecycle base class)
+├── sip_caller.py        # SipCaller(SipEndpoint): outgoing calls, make_call()
+├── sip_call.py          # SipCall, SipCallerCall, SipCalleeCall (pj.Call subclasses)
+├── sip_account.py       # SipAccount, SipCallerAccount, SipCalleeAccount (pj.Account subclasses)
+├── sip_media.py         # SilenceDetector, AudioStreamPort and other pj.AudioMediaPort subclasses
+├── sip_types.py         # CallResult, SipCallError
+├── sipconfig.py         # Pydantic v2 config: SipEndpointConfig, SipCallerConfig, SipCalleeConfig (YAML / env / overrides via from_config)
 ├── cli.py               # CLI entry point — call / tts / stt subcommands
-├── audio.py             # resample_linear() — numpy linear interpolation resampler
-├── pjsip_common.py      # Shared argparse + PJSIP helpers for experimental subpackages
+├── audio.py             # resample_linear(), ensure_wav_16k_mono(), WavInfo, VADAudioBuffer, WAV helpers
 ├── tts/
-│   ├── __init__.py      # Re-exports: generate_wav, TtsError, PiperTTSProducer, TTSMediaPort, audio constants
-│   ├── tts.py           # Piper TTS via Python API, model auto-download, resampling
-│   └── live.py          # Live TTS streaming: PiperTTSProducer, TTSMediaPort, interactive_console()
+│   ├── __init__.py      # Re-exports: generate_wav, TtsError, LiveTTSProducer (alias PiperTTSProducer), TTSMediaPort, audio constants
+│   ├── tts.py           # TTS via Python API (Phonon, Piper fallback), model loading/caching, resampling
+│   ├── engines.py       # PhononEngine, PiperEngine, FallbackEngine
+│   └── live.py          # Live TTS streaming: LiveTTSProducer, TTSMediaPort, interactive_console()
 └── stt/
     ├── __init__.py      # Re-exports: transcribe_wav, SttError
     └── stt.py           # faster-whisper STT, Silero VAD, optional dependency
@@ -56,13 +60,14 @@ package imports gracefully when it is absent.
 
 ```
 cli.py
-  ├── sipconfig.py  (load_config, SipCallerConfig)
+  ├── sipconfig.py  (SipCallerConfig.from_config)
   ├── sip_caller.py (SipCaller, SipCallError)
+  │     ├── sip_endpoint.py, sip_call.py, sip_account.py, sip_media.py, sip_types.py
   │     ├── sipconfig.py
   │     └── [pjsua2]  (C extension, optional — graceful ImportError)
   ├── tts/tts.py    (generate_wav, TtsError)
   │     ├── audio.py  (resample_linear)
-  │     └── [soundfile, piper]
+  │     └── [soundfile, ptts (Phonon), piper]
   └── stt/stt.py    (transcribe_wav, SttError)
         └── [faster_whisper]  (optional — graceful ImportError)
 
@@ -71,48 +76,49 @@ __init__.py
   ├── sipconfig.py
   ├── tts/
   └── stt/
-
-pjsip_common.py  (used only by experimental subpackages: transcribe/, realtime/, autoanswer/)
-  ├── audio.py
-  └── [pjsua2]
 ```
 
 ---
 
 ## Key Classes and Functions
 
-### `sip_caller.py`
+### `sip_caller.py` / `sip_endpoint.py` / `sip_call.py` / `sip_account.py` / `sip_media.py` / `sip_types.py`
 
 | Name                   | Type                                 | Purpose                                                                            |
 |------------------------|--------------------------------------|------------------------------------------------------------------------------------|
-| `SipCaller`            | class (context manager)              | High-level PJSUA2 engine: endpoint lifecycle, account registration, call placement |
-| `SipCall`              | class (`pj.Call` subclass)           | PJSUA2 call callbacks; bridges C++ events to Python `threading.Event` objects      |
-| `SipAccount`           | class (`pj.Account` subclass)        | Encapsulates SIP account registration, SRTP, ICE, TURN, keepalive                  |
-| `SilenceDetector`      | class (`pj.AudioMediaPort` subclass) | RMS-based silence detector; signals when continuous silence exceeds a threshold    |
-| `AudioStreamPort`      | class (`pj.AudioMediaPort` subclass) | Streams raw PCM frames to a Unix domain socket                                     |
-| `_PjLogWriter`         | class (`pj.LogWriter` subclass)      | Routes native PJSIP logs through loguru and buffers them for JSON reports          |
-| `CallResult`           | dataclass                            | Result metadata for a completed call (success, timestamps, disconnect reason)      |
-| `WavInfo`              | class                                | Reads and validates WAV file metadata                                              |
-| `SipCallError`         | exception                            | Raised on SIP registration, transport, or WAV playback errors                      |
-| `_local_address_for()` | function                             | Resolves local IP for a given remote host via no-send UDP connect                  |
+| `SipCaller`            | class (context manager)              | `sip_caller.py`: outgoing calls on top of `SipEndpoint` — account registration, `make_call()` |
+| `SipEndpoint`          | class (context manager)              | `sip_endpoint.py`: PJSUA2 endpoint lifecycle base class (create, init, start, destroy) |
+| `SipCall`              | class (`pj.Call` subclass)           | `sip_call.py`: shared call callbacks; bridges C++ events to Python `threading.Event` objects |
+| `SipCallerCall`        | class (`SipCall` subclass)           | `sip_call.py`: caller-side media management (WAV playback, recording, streaming, transcription, live TTS) |
+| `SipAccount`           | class (`pj.Account` subclass)        | `sip_account.py`: SIP account registration, SRTP, ICE, TURN, keepalive             |
+| `SipCallerAccount`     | class (`SipAccount` subclass)        | `sip_account.py`: account for outgoing calls                                       |
+| `SilenceDetector`      | class (`pj.AudioMediaPort` subclass) | `sip_media.py`: RMS-based silence detector; signals when continuous silence exceeds a threshold |
+| `AudioStreamPort`      | class (`pj.AudioMediaPort` subclass) | `sip_media.py`: streams raw PCM frames to a Unix domain socket and/or a local sound device |
+| `_PjLogWriter`         | class (`pj.LogWriter` subclass)      | `sip_endpoint.py`: routes native PJSIP logs through loguru and buffers them for JSON reports |
+| `CallResult`           | dataclass                            | `sip_types.py`: result metadata for a completed call (success, timestamps, disconnect reason) |
+| `SipCallError`         | exception                            | `sip_types.py`: raised on SIP registration, transport, or WAV playback errors      |
+| `WavInfo`              | class                                | `audio.py`: reads and validates WAV file metadata                                  |
+| `_local_address_for()` | static method of `SipEndpoint`       | Resolves local IP for a given remote host via no-send UDP connect                  |
 
 ### `sipconfig.py`
 
-| Name              | Type           | Purpose                                                                             |
-|-------------------|----------------|-------------------------------------------------------------------------------------|
-| `SipCallerConfig` | Pydantic model | Top-level config aggregating four sub-models                                        |
-| `SipConfig`       | Pydantic model | SIP server connection settings (server, port, user, password, transport, SRTP)      |
-| `CallConfig`      | Pydantic model | Call timing and playback settings (timeout, delays, repeat, silence wait)           |
-| `TtsConfig`       | Pydantic model | Piper TTS voice model and sample rate                                               |
-| `NatConfig`       | Pydantic model | STUN, ICE, TURN, keepalive, public address override                                 |
-| `load_config()`   | function       | Merges YAML file + environment variables + Python overrides into a validated config |
+| Name                              | Type            | Purpose                                                                                      |
+|-----------------------------------|-----------------|----------------------------------------------------------------------------------------------|
+| `SipEndpointConfig`               | Pydantic model  | Endpoint-level config (`sip`, `nat`, `pjsip`, `audio`); owns the `from_config()` classmethod |
+| `SipCallerConfig`                 | Pydantic model  | Extends `SipEndpointConfig` with call-level defaults (`call`, `tts`, `recording`, `wav_play`, `stt`, `vad`) |
+| `SipCalleeConfig`                 | Pydantic model  | Extends `SipEndpointConfig` with `auto_answer`, `answer_delay`, `tts`, `stt`, `vad`          |
+| `SipConfig`                       | Pydantic model  | SIP server connection settings (server, port, user, password, transport, SRTP)               |
+| `CallConfig`                      | Pydantic model  | Call timing settings (timeout, delays, repeat, silence wait)                                 |
+| `TtsConfig`                       | Pydantic model  | TTS engine selection (Phonon / Piper), voice settings and sample rate                        |
+| `NatConfig`                       | Pydantic model  | STUN, ICE, TURN, keepalive, public address override                                          |
+| `SipEndpointConfig.from_config()` | classmethod     | Merges YAML file + environment variables + Python overrides into a validated config (inherited by `SipCallerConfig` and `SipCalleeConfig`) |
 
 ### `tts/tts.py`
 
-| Name             | Type      | Purpose                                            |
-|------------------|-----------|----------------------------------------------------|
-| `generate_wav()` | function  | Synthesize text to a WAV file via piper Python API |
-| `TtsError`       | exception | Raised when piper is not found or synthesis fails  |
+| Name             | Type      | Purpose                                                                   |
+|------------------|-----------|---------------------------------------------------------------------------|
+| `generate_wav()` | function  | Synthesize text to a WAV file (Phonon, Piper fallback per `TtsConfig`)    |
+| `TtsError`       | exception | Raised when no TTS engine is available, the text is empty or synthesis fails |
 
 ### `stt/stt.py`
 
@@ -126,16 +132,7 @@ pjsip_common.py  (used only by experimental subpackages: transcribe/, realtime/,
 | Name                | Type     | Purpose                                                         |
 |---------------------|----------|-----------------------------------------------------------------|
 | `resample_linear()` | function | Resample a 1-D float audio array via numpy linear interpolation |
-
-### `pjsip_common.py`
-
-| Name                    | Type     | Purpose                                                      |
-|-------------------------|----------|--------------------------------------------------------------|
-| `add_sip_args()`        | function | Add `--sip-*` argument group to an `argparse.ArgumentParser` |
-| `create_endpoint()`     | function | Create and initialise a PJSUA2 `Endpoint`                    |
-| `create_transport()`    | function | Create a UDP transport on a PJSUA2 `Endpoint`                |
-| `use_null_audio()`      | function | Activate the null audio device for headless operation        |
-| `ensure_wav_16k_mono()` | function | Convert a WAV file to 16 kHz / mono / 16-bit PCM             |
+| `ensure_wav_16k_mono()` | function | Convert a WAV file to 16 kHz / mono / 16-bit PCM            |
 
 ---
 
@@ -150,9 +147,9 @@ from sipstuff import (
    SipCaller,  # context-manager engine
    SipCallerAccount,  # PJSUA2 account subclass
    SipCallError,  # SIP-related exceptions
-   SipEndpointConfig,  # Pydantic config model
-   load_config,  # config factory (YAML + env + overrides)
-   generate_wav,  # Piper TTS
+   SipEndpointConfig,  # endpoint-level Pydantic config model
+   SipCallerConfig,  # caller config; SipCallerConfig.from_config(...) merges YAML + env + overrides
+   generate_wav,  # TTS (Phonon, Piper fallback)
    TtsError,
    transcribe_wav,  # faster-whisper STT
    SttError,
@@ -172,7 +169,7 @@ def make_sip_call(
     password: str,
     destination: str,
     wav_file: str | Path | None = None,   # mutually exclusive with text
-    text: str | None = None,               # synthesized via piper TTS
+    text: str | None = None,               # synthesized via TTS
     port: int = 5060,
     timeout: int = 60,
     transport: str = "udp",                # "udp" | "tcp" | "tls"
@@ -180,7 +177,8 @@ def make_sip_call(
     post_delay: float = 0.0,
     inter_delay: float = 0.0,
     repeat: int = 1,
-    tts_model: str = "de_DE-thorsten-high",
+    piper_model: str = "de_DE-thorsten-high",  # Piper fallback voice
+    play_audio: bool = False,
 ) -> bool: ...
 ```
 
@@ -210,7 +208,7 @@ make_sip_call(
     password="secret",
     destination="1002",
     text="Achtung! Bitte sofort melden.",
-    tts_model="de_DE-thorsten-high",
+    piper_model="de_DE-thorsten-high",
 )
 ```
 
@@ -231,7 +229,7 @@ A built-in `skiplog` filter suppresses records with `extra["skiplog"] = True`.
 
 ---
 
-## SIP Engine (`sip_caller.py`)
+## SIP Engine (`sip_caller.py`, `sip_call.py`, `sip_media.py`)
 
 ### `SipCaller` — context manager
 
@@ -239,43 +237,51 @@ The central class.  Wraps the full PJSUA2 lifecycle: create endpoint → init �
 start → register account → make calls → destroy.
 
 ```python
-from sipstuff import SipCaller, load_config
+from sipstuff import SipCaller, SipCallerConfig, WavPlayConfig
 
-config = load_config(overrides={"server": "pbx.local", "user": "1001", "password": "s3cr3t"})
+config = SipCallerConfig.from_config(overrides={"server": "pbx.local", "user": "1001", "password": "s3cr3t"})
 
 with SipCaller(config) as caller:
     # Place one or more calls on the same registration
-    success = caller.make_call("+491234567890", "alert.wav")
+    success = caller.make_call("+491234567890", wav_play=WavPlayConfig(wav_path="alert.wav"))
     print(caller.last_call_result)      # CallResult dataclass
     pjsip_logs = caller.get_pjsip_logs()  # list[str] for JSON reports
 ```
 
 **Constructor parameters:**
 
-| Parameter             | Type              | Default                        | Description                                            |
-|-----------------------|-------------------|--------------------------------|--------------------------------------------------------|
-| `config`              | `SipCallerConfig` | required                       | Validated configuration                                |
-| `pjsip_log_level`     | `int \| None`     | env `PJSIP_LOG_LEVEL` or 3     | PJSIP log verbosity routed to loguru (0=none, 6=trace) |
-| `pjsip_console_level` | `int \| None`     | env `PJSIP_CONSOLE_LEVEL` or 4 | PJSIP native console output level; set 0 to suppress   |
+| Parameter      | Type                        | Default  | Description                                                            |
+|----------------|-----------------------------|----------|------------------------------------------------------------------------|
+| `config`       | `SipCallerConfig`           | required | Validated configuration                                                |
+| `call_factory` | `CallerCallFactory \| None` | `None`   | Factory for `SipCallerCall` instances (`None` = plain `SipCallerCall`) |
+
+PJSIP log verbosity comes from `config.pjsip` (`log_level`, `console_level`;
+env `PJSIP_LOG_LEVEL` default 3, `PJSIP_CONSOLE_LEVEL` default 4).
 
 **`make_call()` parameters:**
 
-| Parameter           | Type                  | Default      | Description                                          |
-|---------------------|-----------------------|--------------|------------------------------------------------------|
-| `destination`       | `str`                 | required     | Phone number or full SIP URI                         |
-| `wav_file`          | `str \| Path`         | required     | WAV file to play on answer                           |
-| `timeout`           | `int \| None`         | config value | Seconds to wait for answer                           |
-| `pre_delay`         | `float \| None`       | config value | Seconds to wait after answer before playback         |
-| `post_delay`        | `float \| None`       | config value | Seconds to wait after playback before hangup         |
-| `inter_delay`       | `float \| None`       | config value | Seconds of silence between repeats                   |
-| `repeat`            | `int \| None`         | config value | Number of times to play the WAV                      |
-| `record_path`       | `str \| Path \| None` | `None`       | Record remote audio to this WAV path                 |
-| `wait_for_silence`  | `float \| None`       | config value | Wait for N seconds of remote silence before playback |
-| `audio_socket_path` | `str \| None`         | `None`       | Unix socket path for live PCM streaming              |
+All parameters except `destination` are keyword-only.  Each `None` falls back
+to the matching section of `caller.config`.
 
-### `SipCall` — PJSUA2 call callbacks
+| Parameter          | Type                                       | Default  | Description                                                                 |
+|--------------------|--------------------------------------------|----------|-----------------------------------------------------------------------------|
+| `destination`      | `str`                                      | required | Phone number or full SIP URI                                                |
+| `call`             | `CallConfig \| None`                       | `None`   | Timeout, delays, repeat, wait-for-silence                                   |
+| `wav_play`         | `WavPlayConfig \| TtsPlayConfig \| None`    | `None`   | WAV file (`wav_path`) or TTS text (`tts_text`) to play on answer            |
+| `recording`        | `RecordingConfig \| None`                  | `None`   | RX/TX recording paths and mix mode                                          |
+| `audio`            | `AudioDeviceConfig \| None`                | `None`   | Null/real audio devices, `socket_path` for live PCM streaming, `play_audio` |
+| `stt`              | `SttConfig \| None`                        | `None`   | STT settings (incl. `live_transcribe`)                                      |
+| `stt_live`         | `SttConfig \| None`                        | `None`   | STT settings for live transcription                                         |
+| `vad`              | `VadConfig \| None`                        | `None`   | VAD chunking settings for live transcription                                |
+| `tts_producer`     | `LiveTTSProducer \| None`                  | `None`   | Live TTS producer; enables live TTS into the call                           |
+| `initial_tts_text` | `str \| None`                              | `None`   | Greeting spoken once media is ready (requires `tts_producer`)               |
+| `on_transcript`    | `TranscriptCallback \| None`               | `None`   | Callback `(text, start_sec, end_sec)` per live transcript segment           |
+| `on_call_state`    | `Callable[[str, str \| None], None] \| None` | `None`   | Callback `(state, reason)` with state `connecting` / `connected` / `disconnected` |
+| `stop_event`       | `threading.Event \| None`                  | `None`   | When set, the call is hung up                                               |
 
-Subclasses `pj.Call` and bridges PJSIP C++ callbacks to Python
+### `SipCall` / `SipCallerCall` — PJSUA2 call callbacks
+
+`SipCall` subclasses `pj.Call` and bridges PJSIP C++ callbacks to Python
 `threading.Event` objects so `SipCaller.make_call()` can synchronously
 wait on call and media state.
 
@@ -285,7 +291,7 @@ wait on call and media state.
 | `disconnected_event` | Call enters DISCONNECTED state             |
 | `media_ready_event`  | An active audio media channel is available |
 
-Key methods:
+Key methods (on `SipCallerCall`):
 
 - `set_wav_path(path, autoplay=True)` — configure WAV file; `autoplay=False`
   lets `SipCaller` manage timing.
@@ -294,12 +300,13 @@ Key methods:
 - `play_wav()` — start looping WAV player.
 - `stop_wav(_orphan_store)` — stop playback (see Orphan Pattern below).
 - `start_recording()` / `stop_recording(_orphan_store)` — record remote audio.
+- `set_record_tx_path(path)`, `start_tx_recording()` / `stop_tx_recording(_orphan_store)` — record local (TX) audio.
 - `start_audio_stream()` / `stop_audio_stream(_orphan_store)` — live PCM stream.
 
 ### `SipAccount` — account registration
 
 Subclasses `pj.Account`.  Builds a complete `pj.AccountConfig` from
-`SipCallerConfig` in its constructor, covering:
+`SipEndpointConfig` (`SipAccount.build_pj_account_config()`) in its constructor, covering:
 
 - Digest authentication credentials
 - Media RTP socket binding to the correct local interface
@@ -346,7 +353,11 @@ socat UNIX-LISTEN:/tmp/sip_audio.sock,fork EXEC:'aplay -r 16000 -f S16_LE -c 1 -
 ```
 
 ```python
-caller.make_call(dest, "alert.wav", audio_socket_path="/tmp/sip_audio.sock")
+caller.make_call(
+    dest,
+    wav_play=WavPlayConfig(wav_path="alert.wav"),
+    audio=AudioDeviceConfig(socket_path="/tmp/sip_audio.sock"),
+)
 ```
 
 ### PJSIP Thread Registration
@@ -393,27 +404,28 @@ which does not exist in the SWIG bindings) when checking frame types in
 
 ### Orphan Pattern for PJSIP Cleanup
 
-`stop_wav()`, `stop_recording()`, and `stop_audio_stream()` accept an optional
+`stop_wav()`, `stop_recording()`, `stop_tx_recording()`, `stop_audio_stream()`,
+`stop_transcription()`, and `stop_tts_port()` accept an optional
 `_orphan_store` list.  When provided, the `AudioMediaPlayer`, `AudioMediaRecorder`,
 or `AudioStreamPort` object is moved into that list instead of being destroyed
-immediately.  The objects are freed in `SipCaller.stop()` after the endpoint
+immediately.  The objects are freed in `SipEndpoint.stop()` after the endpoint
 shuts down, preventing the PJSIP "Remove port failed" warning that occurs when
 CPython reference counting triggers the C++ destructor while the conference
 bridge is still active.
 
 ```
 make_call() exits
-  → call.stop_wav(_orphan_store=self._orphaned_players)    # detach, defer destroy
-  → call.stop_recording(_orphan_store=self._orphaned_players)
-  → call.stop_audio_stream(_orphan_store=self._orphaned_players)
-SipCaller.stop()
-  → self._orphaned_players.clear()   # destroy while conference bridge still alive
+  → call.stop_wav(_orphan_store=self._orphaned_ports)    # detach, defer destroy
+  → call.stop_recording(_orphan_store=self._orphaned_ports)
+  → call.stop_audio_stream(_orphan_store=self._orphaned_ports)
+SipEndpoint.stop()
+  → self._orphaned_ports.clear()   # destroy while conference bridge still alive
   → ep.libDestroy()                  # now safe to shut down
 ```
 
 ### `_PjLogWriter` — PJSIP log routing
 
-Subclasses `pj.LogWriter`.  Maps PJSIP integer log levels (1–6) to loguru
+Subclasses `pj.LogWriter` (defined in `sip_endpoint.py`).  Maps PJSIP integer log levels (1–6) to loguru
 level names and emits each message via a loguru logger bound to
 `classname="pjsip"`.  Also accumulates all messages in an internal buffer
 accessible via `caller.get_pjsip_logs()`, which is included in JSON call
@@ -438,6 +450,8 @@ class CallResult:
     call_duration: float    # wall-clock seconds
     answered: bool          # True if remote party answered
     disconnect_reason: str  # SIP disconnect reason string from PJSIP
+    live_transcript: list[dict[str, object]]  # live-transcription segments collected during the call
+    mix_output_path: str | None  # path of the recorded RX+TX mix, None if not recorded
 ```
 
 Stored as `caller.last_call_result` after each `make_call()`.
@@ -456,35 +470,47 @@ Three sources are merged in order — later sources win:
 3. Python overrides dict  (highest priority)
 ```
 
-### `load_config()`
+### `SipEndpointConfig.from_config()`
+
+`from_config(config_path=None, overrides=None)` is a classmethod on
+`SipEndpointConfig`, inherited by `SipCallerConfig` and `SipCalleeConfig`; it
+returns an instance of the class it is called on.
 
 ```python
-from sipstuff import load_config
+from sipstuff import SipCallerConfig
 
 # From YAML only
-config = load_config(config_path="sip.yaml")
+config = SipCallerConfig.from_config(config_path="sip.yaml")
 
 # From env variables only (server/user/password must be set via SIP_* vars)
-config = load_config()
+config = SipCallerConfig.from_config()
 
 # From overrides only (flat dict — no YAML or env needed)
-config = load_config(overrides={
+config = SipCallerConfig.from_config(overrides={
     "server": "pbx.local",
     "user": "1001",
     "password": "secret",
     "timeout": 30,
-    "tts_model": "en_US-lessac-high",
+    "piper_model": "en_US-lessac-high",
 })
 
 # Combine all three sources
-config = load_config(config_path="sip.yaml", overrides={"timeout": 45})
+config = SipCallerConfig.from_config(config_path="sip.yaml", overrides={"timeout": 45})
 ```
+
+Use `SipEndpointConfig.from_config()` for endpoint-level settings only and
+`SipCalleeConfig.from_config()` (additionally accepts `auto_answer` and
+`answer_delay` overrides) for incoming calls.  Flat override keys include the
+SIP, call-timing and NAT field names plus the shorthands `piper_model`,
+`tts_engine`, `tts_sample_rate`, `tts_cuda`, `tts_data_dir`, `phonon_model`,
+`phonon_voice`, `phonon_lang`, `phonon_voice_catalog`, `live_transcribe` and
+`stt_*` / `stt_live_*` / `vad_*` keys; `None` values are skipped.
 
 ### `SipCallerConfig` and Sub-models
 
-`SipCallerConfig` accepts both flat and nested dict forms.  The
-`_flatten_sip_fields` model validator reshapes flat dicts before Pydantic
-validation.
+`SipCallerConfig` (like `SipEndpointConfig`) accepts both flat and nested dict
+forms.  The `_flatten_sip_fields` and `_flatten_caller_fields` model validators
+reshape flat dicts before Pydantic validation.
 
 #### `SipConfig` — SIP connection
 
@@ -513,12 +539,23 @@ validation.
 | `repeat`           | `int`   | `1`     | Number of times to play the WAV (1–100)                                    |
 | `wait_for_silence` | `float` | `0.0`   | Seconds of remote silence to wait for before playback (0–10); 0 = disabled |
 
-#### `TtsConfig` — Piper TTS
+#### `TtsConfig` — TTS engine
 
-| Field         | Type  | Default                 | Description                                                         |
-|---------------|-------|-------------------------|---------------------------------------------------------------------|
-| `model`       | `str` | `"de_DE-thorsten-high"` | Piper voice model name (auto-downloaded on first use)               |
-| `sample_rate` | `int` | `0`                     | Resample TTS output to this rate in Hz; 0 = keep native (~22050 Hz) |
+| Field                  | Type          | Default                       | Description                                                                                         |
+|------------------------|---------------|-------------------------------|-----------------------------------------------------------------------------------------------------|
+| `engine`               | `str`         | `"auto"`                      | `auto` = Phonon with Piper fallback, `phonon` = Phonon only, `piper` = Piper only                   |
+| `phonon_model`         | `str`         | `"hf://gradium/phonon-40m-de"` | Phonon model (`hf://owner/name`, local directory or config.json)                                    |
+| `phonon_voice`         | `str \| None` | `"Anton"`                     | Phonon voice name (`None` = model default)                                                          |
+| `phonon_lang`          | `str`         | `"de"`                        | Phonon text-normalisation language (e.g. `de`, `en`)                                                |
+| `phonon_voice_catalog` | `str \| None` | `None`                        | Phonon voice catalog (`hf://owner/name[@rev]`, voices.jsonl or folder); `None` = `ptts` default pin |
+| `model`                | `str`         | `"de_DE-thorsten-high"`       | Piper voice model name (auto-downloaded on first use); Piper only                                   |
+| `data_dir`             | `str \| None` | `None`                        | Piper voice model directory (`None` = `PIPER_DATA_DIR` / default); Piper only                       |
+| `use_cuda`             | `bool`        | `False`                       | CUDA acceleration; Piper only                                                                       |
+| `sample_rate`          | `int`         | `0`                           | Resample TTS output to this rate in Hz; 0 = keep native engine rate (Phonon 24 kHz, Piper ~22050 Hz) |
+
+The default Phonon model `hf://gradium/phonon-40m-de` is gated on Hugging Face (`HF_TOKEN` / `hf auth login`)
+and licensed CC BY-NC 4.0; `hf://gradium/phonon-31m-en` (voice `Edwin`, lang `en`) is ungated and Apache 2.0.
+Phonon models are stored in the Hugging Face cache (`HF_HOME`), not in the Piper data dir.
 
 #### `NatConfig` — NAT traversal
 
@@ -549,7 +586,8 @@ sipstuff-cli {call,tts,stt,callee_autoanswer,callee_realtime-tts,callee_live-tra
 
 ### `tts` subcommand
 
-Generate a WAV file from text using piper TTS.
+Generate a WAV file from text using Phonon TTS (default engine `auto`; Piper is the fallback).
+`--model` / `-m` selects the Piper voice and applies only to `--tts-engine piper` and the Piper fallback.
 
 ```bash
 # Synthesize German text with the default model
@@ -559,19 +597,32 @@ python -m sipstuff.cli tts "Hallo Welt" -o hello.wav
 python -m sipstuff.cli tts "Hello World" -o hello.wav \
     --model en_US-lessac-high --sample-rate 8000
 
-# Custom model cache directory
-python -m sipstuff.cli tts "Text" -o out.wav \
-    --data-dir /mnt/models/piper-voices
+# Ungated English Phonon model
+python -m sipstuff.cli tts "Hello World" -o hello.wav \
+    --phonon-model hf://gradium/phonon-31m-en --phonon-voice Edwin --phonon-lang en
+
+# Force Piper with a custom model cache directory
+python -m sipstuff.cli tts "Text" -o out.wav --tts-engine piper \
+    --tts-data-dir /mnt/models/piper-voices
 ```
 
-| Argument          | Description                                             |
-|-------------------|---------------------------------------------------------|
-| `text`            | Text to synthesize (positional)                         |
-| `--output`, `-o`  | Output WAV file path (required)                         |
-| `--model`, `-m`   | Piper voice model name (default: `de_DE-thorsten-high`) |
-| `--sample-rate`   | Resample output to this rate in Hz (0 = native)         |
-| `--data-dir`      | Directory for piper voice models                        |
-| `--verbose`, `-v` | Enable DEBUG logging                                    |
+| Argument                 | Description                                                                         |
+|--------------------------|-------------------------------------------------------------------------------------|
+| `text`                   | Text to synthesize (positional)                                                     |
+| `--output`, `-o`         | Output WAV file path (required unless `--play-audio` is given)                      |
+| `--tts-engine`           | `auto` (Phonon, Piper fallback; default), `phonon` or `piper` (env: `SIP_TTS_ENGINE`) |
+| `--phonon-model`         | Phonon model (default: `hf://gradium/phonon-40m-de`; env: `SIP_TTS_PHONON_MODEL`)   |
+| `--phonon-voice`         | Phonon voice name (default: `Anton`; env: `SIP_TTS_PHONON_VOICE`)                   |
+| `--phonon-lang`          | Phonon text-normalisation language (default: `de`; env: `SIP_TTS_PHONON_LANG`)      |
+| `--phonon-voice-catalog` | Phonon voice catalog (`hf://owner/name[@rev]`, voices.jsonl or folder)              |
+| `--model`, `-m`          | Piper voice model name (Piper only; default: `de_DE-thorsten-high`)                 |
+| `--sample-rate`          | Resample output to this rate in Hz (0 = native)                                     |
+| `--tts-data-dir`         | Directory for Piper voice models (Piper only)                                       |
+| `--tts-cuda`             | CUDA acceleration (Piper only)                                                      |
+| `--play-audio`           | Play the generated audio on speakers (needs sounddevice + soundfile)                |
+| `--audio-device`         | Sounddevice output device index or name substring                                   |
+| `--interactive`, `-i`    | Type text and hear it spoken in real time via speakers                              |
+| `--verbose`, `-v`        | Enable DEBUG logging                                                                |
 
 ### `stt` subcommand
 
@@ -638,9 +689,12 @@ python -m sipstuff.cli call --dest 1002 --wav announcement.wav \
 # Interactive live TTS — type text during the call that gets spoken in real-time
 python -m sipstuff.cli call --dest +491234567890 \
     --interactive \
-    --piper-live-model de_DE-thorsten-high \
     --text "Hallo, hier spricht die Maschine." \
     --play-audio --play-tx --real-capture -v
+
+# Same, but force Piper with a specific voice (--piper-live-model only matters when Piper speaks)
+python -m sipstuff.cli call --dest +491234567890 \
+    --interactive --tts-engine piper --piper-live-model de_DE-thorsten-high
 
 # Stream live remote audio over a Unix socket while the call is active
 socat UNIX-LISTEN:/tmp/sip_audio.sock,fork EXEC:'aplay -r 16000 -f S16_LE -c 1 -t raw' &
@@ -672,8 +726,8 @@ python -m sipstuff.cli call --config sip.yaml --dest +491234567890 --wav alert.w
 | Argument        | Description                                                                                         |
 |-----------------|-----------------------------------------------------------------------------------------------------|
 | `--wav`, `-w`   | Path to WAV file to play                                                                            |
-| `--interactive` | Interactive live TTS mode: type text in the console during the call (requires `--piper-live-model`) |
-| `--text`        | Text to synthesize via piper TTS, or initial greeting in interactive mode                           |
+| `--interactive` | Interactive live TTS mode: type text in the console during the call (engine per `--tts-engine`) |
+| `--text`        | Text to synthesize via TTS, or initial greeting in interactive mode                           |
 
 **Call timing:**
 
@@ -693,10 +747,11 @@ python -m sipstuff.cli call --config sip.yaml --dest +491234567890 --wav alert.w
 |----------------------|------------------------------------------------------------------------------|
 | `--record`           | Record remote-party audio to this WAV path                                   |
 | `--audio-socket`     | Unix domain socket path for live PCM streaming                               |
-| `--piper-model`      | Piper voice model name (for pre-generated TTS)                               |
-| `--piper-live-model` | Piper voice model for live TTS in interactive mode                           |
+| `--piper-model`      | Piper voice model name (Piper only; for pre-generated TTS)                             |
+| `--piper-live-model` | Piper voice model for live TTS in interactive mode (only used when Piper speaks) |
+| `--tts-engine`       | `auto` (Phonon, Piper fallback; default), `phonon` or `piper` (env: `SIP_TTS_ENGINE`) |
 | `--tts-sample-rate`  | Resample TTS output to this rate                                             |
-| `--tts-data-dir`     | Directory for piper voice models                                             |
+| `--tts-data-dir`     | Directory for Piper voice models (Piper only)                                |
 | `--transcribe`       | Transcribe recorded audio and write a JSON call report (requires `--record`) |
 | `--stt-model`        | Whisper model size for transcription                                         |
 | `--stt-language`     | Language code for STT (default: from config/env, then `de`)                  |
@@ -733,7 +788,7 @@ report alongside the recording file (same name, `.json` extension):
   "destination": "+491234567890",
   "wav_file": "alert.wav",
   "tts_text": null,
-  "tts_model": null,
+  "tts": null,
   "record_path": "/tmp/recording.wav",
   "call_duration": 12.4,
   "answered": true,
@@ -780,48 +835,11 @@ resampler.
 
 The function returns early (no copy) if `source_rate == target_rate`.
 
-Used internally by `tts/tts.py` (`_resample_wav`) and
-`pjsip_common.py` (`ensure_wav_16k_mono`).
+Used internally by `tts/tts.py`, `tts/live.py` and `ensure_wav_16k_mono()`.
 
----
+### `ensure_wav_16k_mono()`
 
-## Shared PJSIP Helpers (`pjsip_common.py`)
-
-This module is used exclusively by the **experimental subpackages**
-(`transcribe/`, `autoanswer/`, `realtime/`) and is not part of the main
-`SipCaller` engine.
-
-### `add_sip_args(parser, *, include_sip_dest=False)`
-
-Adds a standardised `--sip-*` argument group to any `argparse.ArgumentParser`.
-Reads defaults from environment variables (`SIP_SERVER`, `SIP_USER`,
-`SIP_PASSWORD`, `SIP_PORT`, `PUBLIC_IP`).
-
-```python
-import argparse
-from sipstuff.pjsip_common import add_sip_args
-
-parser = argparse.ArgumentParser()
-add_sip_args(parser, include_sip_dest=True)  # adds --sip-dest as required arg
-args = parser.parse_args()
-```
-
-### `create_endpoint(log_level=3)`
-
-Creates, initialises, and returns a PJSUA2 `Endpoint` instance.
-
-### `create_transport(ep, port=5060, public_ip="")`
-
-Creates a UDP transport on a PJSUA2 `Endpoint`.
-
-### `use_null_audio(ep)`
-
-Activates the null audio device for headless operation:
-`ep.audDevManager().setNullDev()`.
-
-### `ensure_wav_16k_mono(input_path)`
-
-Converts a WAV file to 16 kHz / mono / 16-bit PCM.  If the file already
+`ensure_wav_16k_mono(input_path)` converts a WAV file to 16 kHz / mono / 16-bit PCM.  If the file already
 matches, it is returned unchanged.  Otherwise a `_16k.wav` sibling is written
 next to the original and its path returned.
 
@@ -834,18 +852,19 @@ downmix, and arbitrary sample rate conversion via `resample_linear()`.
 
 ### Live TTS Streaming (`tts/live.py`)
 
-`PiperTTSProducer` and `TTSMediaPort` provide the building blocks for
+`LiveTTSProducer` and `TTSMediaPort` provide the building blocks for
 real-time TTS audio streaming into PJSIP calls using a producer-consumer
 pattern.
 
 ```python
-from sipstuff.tts.live import PiperTTSProducer, TTSMediaPort, CLOCK_RATE
+from sipstuff.tts.live import LiveTTSProducer, TTSMediaPort, CLOCK_RATE
 from queue import Queue
+from sipstuff.sipconfig import TtsConfig
 
 audio_queue: Queue[bytes] = Queue(maxsize=500)
 
-producer = PiperTTSProducer(
-    model_path="/models/de_DE-thorsten-high.onnx",
+producer = LiveTTSProducer(
+    tts_config=TtsConfig(),        # engine="auto": Phonon, Piper fallback
     audio_queue=audio_queue,
     target_rate=CLOCK_RATE,        # 16000 Hz
 )
@@ -856,7 +875,7 @@ producer.stop()
 
 | Name                    | Type                                 | Purpose                                                                                                                                  |
 |-------------------------|--------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------|
-| `PiperTTSProducer`      | class                                | Producer thread: synthesises text via Piper Python API, resamples, and enqueues 20 ms PCM chunks                                         |
+| `LiveTTSProducer`       | class                                | Producer thread (`PiperTTSProducer` is a backwards-compatible alias): streams from the engine selected by `TtsConfig.engine` (Phonon, Piper fallback), resamples to 16 kHz, enqueues 20 ms PCM chunks followed by `__EOS__`                                      |
 | `TTSMediaPort`          | class (`pj.AudioMediaPort` subclass) | Consumer: dequeues PCM chunks every 20 ms in `onFrameRequested()` and feeds them to PJSIP                                                |
 | `CLOCK_RATE`            | int                                  | `16000` — audio sample rate                                                                                                              |
 | `SAMPLES_PER_FRAME`     | int                                  | `320` — samples per 20 ms frame                                                                                                          |
@@ -872,35 +891,45 @@ Used by `sipstuff.realtime.pjsip_realtime_tts` (callee realtime-tts),
 
 ```python
 from sipstuff.tts import generate_wav, TtsError
+from sipstuff.sipconfig import TtsConfig
 
 # Write to a specific file
 path = generate_wav(
     text="Hallo, dies ist ein Test.",
-    model="de_DE-thorsten-high",
     output_path="/tmp/test.wav",
-    sample_rate=16000,   # 0 = keep native ~22050 Hz
-    data_dir=None,       # defaults to PIPER_DATA_DIR or ~/.local/share/piper-voices
+    sample_rate=16000,   # 0 = keep native engine rate (Phonon 24 kHz, Piper ~22050 Hz)
+    tts_config=TtsConfig(engine="auto"),   # Phonon, Piper fallback (default)
 )
 
-# Auto temp file (caller must clean up)
-path = generate_wav(text="Hello World", model="en_US-lessac-high")
+# Auto temp file (caller must clean up); Piper only, English voice
+path = generate_wav(text="Hello World", tts_config=TtsConfig(engine="piper", model="en_US-lessac-high"))
 ```
+
+The legacy `model`, `data_dir` and `use_cuda` arguments configure Piper and are ignored when `tts_config` is given.
+`synthesize_audio()` takes the same arguments and returns the samples and sample rate instead of writing a file.
 
 **How it works:**
 
-1. `_ensure_model()` checks whether `{data_dir}/{model}.onnx` exists.  If not,
-   it calls `piper.download_voices.download_voice()` to fetch the model from
-   HuggingFace.
-2. `PiperVoice.load()` loads the ONNX model into an inference session.
-3. `PiperVoice.synthesize_wav()` synthesizes text directly into a WAV file.
-4. If `sample_rate > 0`, `_resample_wav()` reads the WAV via `soundfile`,
-   calls `resample_linear()`, and writes back as mono 16-bit PCM.
+1. `load_tts_model()` loads (and caches) the engine selected by `TtsConfig.engine`.
+   `phonon` loads `PhononEngine` (`ptts`, 24 kHz, model from the Hugging Face cache /
+   download), `piper` loads `PiperEngine`, and `auto` loads Phonon wrapped in a
+   `FallbackEngine`.
+2. With `auto`, a Phonon load failure (e.g. `ptts` missing, gated model without `HF_TOKEN`)
+   logs a warning and uses Piper; synthesis-time Phonon failures fall back to Piper as well.
+3. `PiperEngine` checks whether `{data_dir}/{model}.onnx` exists, downloads the voice via
+   `piper.download_voices.download_voice()` if not, then synthesizes with `PiperVoice`.
+4. If `sample_rate > 0` and differs from the engine rate, `resample_linear()` resamples the
+   audio; the result is written as mono 16-bit PCM WAV via `soundfile`.
 
 **Environment variables for TTS:**
 
-| Variable         | Default                       | Description                           |
-|------------------|-------------------------------|---------------------------------------|
-| `PIPER_DATA_DIR` | `~/.local/share/piper-voices` | Directory for downloaded voice models |
+| Variable         | Default                       | Description                                                                  |
+|------------------|-------------------------------|------------------------------------------------------------------------------|
+| `PIPER_DATA_DIR` | `~/.local/share/piper-voices` | Directory for downloaded Piper voice models (Piper only)                     |
+| `HF_TOKEN`       | —                             | Hugging Face token for the gated default Phonon model (or `hf auth login`)   |
+| `HF_HOME`        | Hugging Face default          | Hugging Face cache holding Phonon models (not the Piper data dir)            |
+
+The `SIP_TTS_*` variables are listed in [TTS (`TtsConfig`)](#tts-ttsconfig).
 
 ---
 
@@ -954,7 +983,7 @@ pre-trimmed audio is provided.
 
 ## Environment Variables Reference
 
-All `SIP_*` variables are read by `load_config()` and mapped to the
+All `SIP_*` variables are read by `SipEndpointConfig.from_config()` and mapped to the
 corresponding sub-model field.
 
 ### SIP Connection (`SipConfig`)
@@ -986,10 +1015,17 @@ corresponding sub-model field.
 
 ### TTS (`TtsConfig`)
 
-| Variable              | Field             | Default               | Description                      |
-|-----------------------|-------------------|-----------------------|----------------------------------|
-| `SIP_TTS_MODEL`       | `tts.model`       | `de_DE-thorsten-high` | Piper voice model name           |
-| `SIP_TTS_SAMPLE_RATE` | `tts.sample_rate` | `0`                   | Resample TTS output (0 = native) |
+| Variable                       | Field                      | Default                     | Description                                                   |
+|--------------------------------|----------------------------|-----------------------------|---------------------------------------------------------------|
+| `SIP_TTS_ENGINE`               | `tts.engine`               | `auto`                      | `auto` (Phonon, Piper fallback), `phonon` or `piper`          |
+| `SIP_TTS_PHONON_MODEL`         | `tts.phonon_model`         | `hf://gradium/phonon-40m-de` | Phonon model                                                 |
+| `SIP_TTS_PHONON_VOICE`         | `tts.phonon_voice`         | `Anton`                     | Phonon voice name                                             |
+| `SIP_TTS_PHONON_LANG`          | `tts.phonon_lang`          | `de`                        | Phonon text-normalisation language                            |
+| `SIP_TTS_PHONON_VOICE_CATALOG` | `tts.phonon_voice_catalog` | —                           | Phonon voice catalog (`hf://owner/name[@rev]`, file or folder) |
+| `SIP_TTS_MODEL`                | `tts.model`                | `de_DE-thorsten-high`       | Piper voice model name (Piper only)                           |
+| `SIP_TTS_DATA_DIR`             | `tts.data_dir`             | —                           | Piper voice model directory (Piper only)                      |
+| `SIP_TTS_CUDA`                 | `tts.use_cuda`             | `false`                     | CUDA acceleration (Piper only)                                |
+| `SIP_TTS_SAMPLE_RATE`          | `tts.sample_rate`          | `0`                         | Resample TTS output (0 = native engine rate)                  |
 
 ### NAT Traversal (`NatConfig`)
 
@@ -1046,8 +1082,12 @@ call:
   wait_for_silence: 1.0
 
 tts:
-  model: de_DE-thorsten-high
-  sample_rate: 0          # 0 = native piper rate (~22050 Hz)
+  engine: auto            # auto = Phonon, Piper fallback
+  phonon_model: hf://gradium/phonon-40m-de
+  phonon_voice: Anton
+  phonon_lang: de
+  model: de_DE-thorsten-high   # Piper (fallback)
+  sample_rate: 0          # 0 = native engine rate (Phonon 24 kHz, Piper ~22050 Hz)
 
 nat:
   stun_servers:

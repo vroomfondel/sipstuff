@@ -1,59 +1,66 @@
-# HowTo: pjsip_live_transcribe.py
+# HowTo: Live-Transkription mit `callee_live-transcribe`
 
-## Was macht das Skript?
+## Was macht der Subcommand?
 
-Das Skript baut über PJSIP/PJSUA2 einen SIP-Anruf auf und transkribiert die Gegenseite **in Echtzeit** mit [faster-whisper](https://github.com/SYSTRAN/faster-whisper). Zusätzlich kann es beide Seiten des Gesprächs als WAV aufnehmen und am Ende optional zusammenmischen.
+`callee_live-transcribe` registriert sich an einer PBX, nimmt **eingehende** SIP-Anrufe automatisch an und transkribiert die Gegenseite **in Echtzeit** mit [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (alternativ OpenVINO). Optional wird vorher eine Ansage (WAV oder TTS) abgespielt, die Gespräche werden als WAV aufgenommen und nach dem Anruf lässt sich die komplette Aufnahme noch einmal transkribieren (JSON-Report).
+
+Der Call-Handler (`SipCalleeLiveTranscribeCall`) liegt in `sipstuff/transcribe/pjsip_live_transcribe.py`; die Verdrahtung (Pro-Call-Puffer, STT-Thread, Aufnahme) steht in `cmd_callee_live_transcribe()` in `sipstuff/cli.py`.
 
 
 ## Voraussetzungen
 
 ### Python-Pakete
 
+`sipstuff` installieren (siehe `make install` bzw. `README.md`); für die Transkription wird zusätzlich faster-whisper benötigt:
+
 ```bash
-pip install faster-whisper numpy
+pip install faster-whisper
 ```
+
+Für das OpenVINO-Backend (`--stt-backend openvino`): `pip install optimum-intel[openvino]` (im Docker-Image per Build-Arg `INSTALL_OPENVINO=true`).
 
 ### PJSUA2 Python-Bindings
 
-PJSIP muss mit Python-Support kompiliert sein, sodass `import pjsua2` funktioniert. Eine Anleitung dazu findet sich in der [PJSIP-Dokumentation](https://docs.pjsip.org/).
+`pjsua2` ist nicht per pip installierbar, sondern muss aus den PJSIP-C-Quellen gebaut werden (`dist_scripts/install_pjsip.sh` oder das Dockerfile), sodass `import pjsua2` funktioniert. Siehe auch die [PJSIP-Dokumentation](https://docs.pjsip.org/).
 
 
 ## Schnellstart
 
-Minimaler Aufruf – ruft eine SIP-URI an und transkribiert die Gegenseite:
+Minimaler Aufruf – registriert sich an der PBX, wartet auf Anrufe und transkribiert die Gegenseite:
 
 ```bash
-python pjsip_live_transcribe.py --sip-uri sip:1234@pbx.example.com
+python -m sipstuff.cli callee_live-transcribe \
+  --server pbx.example.com --user 1001 --password geheim
 ```
 
-Das Skript registriert sich an der PBX, baut den Call auf und gibt die Transkription live auf der Konsole aus. Beendet wird mit `Ctrl+C` oder wenn die Gegenseite auflegt.
+(Alternativ `sipstuff-cli callee_live-transcribe ...`.) Der Subcommand läuft, bis er mit `Ctrl+C` beendet wird; jeder eingehende Anruf wird nach `--answer-delay` angenommen und die Transkription live im Log ausgegeben. Eine PBX-Test-Umgebung beschreibt `howto_pjsip_simulate.md`.
 
 
 ## Konfiguration
 
 ### SIP-Zugangsdaten
 
-Entweder direkt im Skript (Konstanten am Anfang) oder per CLI:
+Per CLI, per YAML-Datei (`--config`) oder per `SIP_*`-Umgebungsvariablen (Reihenfolge: YAML, Umgebung, CLI):
 
 ```bash
-python pjsip_live_transcribe.py \
-  --sip-uri sip:1234@pbx.example.com \
-  --sip-domain pbx.example.com \
-  --sip-user 1000 \
-  --sip-pass geheim \
-  --sip-port 5060
+python -m sipstuff.cli callee_live-transcribe \
+  --server pbx.example.com \
+  --port 5060 \
+  --user 1001 \
+  --password geheim \
+  --local-port 5070
 ```
 
-Hinter NAT kann `--public-ip` die öffentliche IP setzen.
+Hinter NAT helfen `--public-address` (öffentliche IP für SDP/Contact), `--stun-servers`, `--ice` und die `--turn-*`-Optionen.
 
 ### Whisper-Modell
 
 ```bash
-# Verfügbare Modelle: tiny, base, small, medium, large-v3
-python pjsip_live_transcribe.py --sip-uri ... \
-  --whisper-model small \
-  --device cuda \
-  --language de
+# Modelle z.B.: tiny, base, small, medium, large-v3
+python -m sipstuff.cli callee_live-transcribe ... \
+  --stt-model small \
+  --stt-device cuda \
+  --stt-language de
 ```
 
 | Modell      | Genauigkeit | Geschwindigkeit | VRAM (ca.) |
@@ -64,92 +71,90 @@ python pjsip_live_transcribe.py --sip-uri ... \
 | `medium`    | sehr gut    | langsam         | ~5 GB      |
 | `large-v3`  | am besten   | am langsamsten  | ~10 GB     |
 
-Ohne `--language` erkennt Whisper die Sprache automatisch. Für deutsche Gespräche empfiehlt sich `--language de`, da es Fehlerkennungen vermeidet.
+Ohne `--stt-language` erkennt Whisper die Sprache automatisch. Für deutsche Gespräche empfiehlt sich `--stt-language de`, da es Fehlerkennungen vermeidet.
+
+Mit `--stt-live-model` lässt sich für die Live-Transkription ein kleineres Modell wählen (z.B. `base`), während `--stt-model` für die vollständige Nachtranskription (`--transcribe`) gilt. Das Live-Modell wird einmal beim Start geladen und von allen Anrufen geteilt. Mit `--stt-data-dir` wird das Modell-Cache-Verzeichnis festgelegt.
+
+Backend und Gerät: `--stt-backend {faster-whisper,openvino}`, `--stt-device {cpu,cuda,openvino}` und für OpenVINO `--openvino-device` (`CPU`, `GPU`, `GPU.0`, `AUTO`).
 
 ### VAD / Chunking-Parameter
 
 Die Voice Activity Detection steuert, wann ein Audio-Chunk zur Transkription geschickt wird:
 
 ```bash
-python pjsip_live_transcribe.py --sip-uri ... \
-  --silence-threshold 0.01 \
-  --silence-trigger 0.3 \
-  --max-chunk 5.0 \
-  --min-chunk 0.5
+python -m sipstuff.cli callee_live-transcribe ... \
+  --vad-silence-threshold 0.01 \
+  --vad-silence-trigger 0.3 \
+  --vad-max-chunk 5.0 \
+  --vad-min-chunk 0.5
 ```
 
-| Parameter              | Default | Beschreibung                                                |
-|------------------------|---------|-------------------------------------------------------------|
-| `--silence-threshold`  | `0.01`  | RMS-Wert unter dem ein Frame als "Stille" gilt              |
-| `--silence-trigger`    | `0.3`   | Sekunden Stille nach Sprache → Chunk wird transkribiert     |
-| `--max-chunk`          | `5.0`   | Harte Obergrenze: spätestens nach X Sek. transkribieren     |
-| `--min-chunk`          | `0.5`   | Chunks kürzer als X Sek. werden verworfen (Micro-Chunks)    |
+| Parameter                  | Default | Beschreibung                                                |
+|----------------------------|---------|-------------------------------------------------------------|
+| `--vad-silence-threshold`  | `0.01`  | RMS-Wert unter dem ein Frame als "Stille" gilt              |
+| `--vad-silence-trigger`    | `0.3`   | Sekunden Stille nach Sprache → Chunk wird transkribiert     |
+| `--vad-max-chunk`          | `5.0`   | Harte Obergrenze: spätestens nach X Sek. transkribieren     |
+| `--vad-min-chunk`          | `0.5`   | Chunks kürzer als X Sek. werden verworfen (Micro-Chunks)    |
+
+Die älteren Namen `--silence-threshold`, `--silence-trigger`, `--max-chunk` und `--min-chunk` funktionieren weiterhin als Aliase.
+
+
+## Ansage zu Gesprächsbeginn
+
+Optional wird nach der Annahme eine Ansage in den Anruf gespielt (WAV und TTS schließen sich gegenseitig aus):
+
+```bash
+# WAV-Datei
+python -m sipstuff.cli callee_live-transcribe ... --wav-file ansage.wav --play-delay 0.5
+
+# TTS (Standard-Engine Phonon, Piper als Fallback)
+python -m sipstuff.cli callee_live-transcribe ... --tts-text "Bitte hinterlassen Sie eine Nachricht."
+```
+
+`--play-delay` ist die Wartezeit in Sekunden vor der Wiedergabe. Die TTS-Engine wählt `--tts-engine {auto,phonon,piper}` (bzw. `SIP_TTS_ENGINE`); Standard `auto` = Phonon (`ptts`, Modell `hf://gradium/phonon-40m-de`, Stimme `Anton`) mit Piper als Fallback. Das Modell `phonon-40m-de` ist auf Hugging Face gesperrt (gated): Zugriff anfordern und `HF_TOKEN` setzen (oder `hf auth login`). Phonon-Einstellungen: `--phonon-model`, `--phonon-voice`, `--phonon-lang`, `--phonon-voice-catalog`. Nur für Piper gelten `--piper-model` (Modellname, Standard `de_DE-thorsten-high`; wird im Datenverzeichnis aufgelöst bzw. heruntergeladen) und `--tts-data-dir`. Details: `README.md`.
 
 
 ## Audio-Aufnahme
 
-### Nur Gegenseite aufnehmen (Standard)
+Standardmäßig werden pro Anruf zwei WAV-Dateien (16 kHz, mono) in `--wav-dir` geschrieben (Standard: `..`, also das übergeordnete Verzeichnis):
 
-Standardmäßig wird das empfangene Audio (RX) als WAV gespeichert:
-
-```bash
-python pjsip_live_transcribe.py --sip-uri ...
-# → call_20260218_143000_rx.wav
+```
+call_<YYYYMMDD_HHMMSS>_rx.wav   # Gegenseite (RX)
+call_<YYYYMMDD_HHMMSS>_tx.wav   # gesendetes Audio (TX), z.B. die abgespielte Ansage
 ```
 
-### Auch eigenes Mikrofon aufnehmen
-
-Mit `--record-tx` wird zusätzlich das gesendete Audio (TX) in eine separate Datei geschrieben:
-
-```bash
-python pjsip_live_transcribe.py --sip-uri ... --record-tx
-# → call_20260218_143000_rx.wav  (Gegenseite)
-# → call_20260218_143000_tx.wav  (eigenes Mikrofon)
-```
-
-### RX + TX zusammenmischen
-
-Mit `--mix-mode` werden nach dem Call beide Spuren zu einer Datei kombiniert. Das impliziert automatisch `--record-tx`:
-
-```bash
-# Mono-Mix: beide Spuren addiert, normalisiert
-python pjsip_live_transcribe.py --sip-uri ... --mix-mode mono
-# → call_..._rx.wav + call_..._tx.wav + call_..._mix.wav
-
-# Stereo: RX auf linkem Kanal, TX auf rechtem Kanal
-python pjsip_live_transcribe.py --sip-uri ... --mix-mode stereo
-# → call_..._rx.wav + call_..._tx.wav + call_..._stereo.wav
-```
-
-| `--mix-mode` | Ergebnis                                                      |
-|--------------|---------------------------------------------------------------|
-| `none`       | Kein Mischen (Default). Nur Einzeldateien.                    |
-| `mono`       | Beide Spuren zu einer Mono-WAV addiert (mit Normalisierung).  |
-| `stereo`     | Stereo-WAV: Links = Gegenseite (RX), Rechts = Mikrofon (TX). |
-
-### Weitere Optionen
+### Optionen
 
 ```bash
 # Eigenen Dateinamen / Verzeichnis wählen
---wav-output /pfad/zur/datei.wav   # nur RX-Pfad
+--wav-output /pfad/zur/rx.wav      # nur RX-Pfad (wird bei jedem Anruf überschrieben)
+--wav-output-tx /pfad/zur/tx.wav   # nur TX-Pfad
 --wav-dir /pfad/zum/verzeichnis/
 
 # Gar keine WAV-Aufnahme
 --no-wav
 ```
 
+### Nachtranskription und JSON-Report
+
+Mit `--transcribe` wird nach dem Anruf die komplette RX-Aufnahme mit `--stt-model` transkribiert und ein JSON-Report (Zeitstempel, Dauer, Live-Segmente, Transkript, STT-/TTS-Metadaten) neben die RX-WAV geschrieben (`call_..._rx.json`). Das setzt eine RX-Aufnahme voraus, also nicht zusammen mit `--no-wav`.
+
+### Live-Audio abgreifen
+
+```bash
+--audio-socket /tmp/audio.sock   # rohes PCM (16 kHz, S16_LE, mono) an einen Unix-Socket
+--play-audio                     # Gegenseite lokal über sounddevice abspielen
+--audio-device NAME_ODER_INDEX   # Ausgabegerät für --play-audio
+```
+
 
 ## Konsolenausgabe
 
-Während des Calls erscheinen transkribierte Segmente mit Zeitcodes:
+Während des Calls erscheinen transkribierte Segmente mit Zeitcodes im Log:
 
 ```
-============================================================
-  LIVE-TRANSKRIPTION
-============================================================
-
-  [14:30:02.3–14:30:05.1] (00:02.30–00:05.10)  Hallo, hier ist Herr Müller.
-  [14:30:06.0–14:30:09.8] (00:06.00–00:09.80)  Ich rufe wegen der Rechnung an.
+[14:30:02.3–14:30:05.1] (00:02.30–00:05.10)  Hallo, hier ist Herr Müller.
+[14:30:06.0–14:30:09.8] (00:06.00–00:09.80)  Ich rufe wegen der Rechnung an.
 ```
 
 Die erste Klammer zeigt die absolute Uhrzeit, die zweite die relative Position seit Call-Start.
@@ -157,40 +162,63 @@ Die erste Klammer zeigt die absolute Uhrzeit, die zweite die relative Position s
 
 ## Wie die Transkriptions-Pipeline funktioniert
 
-Das Skript arbeitet mit einem Producer-Consumer-Pattern über drei Stufen:
+Pro eingehendem Anruf entsteht ein eigener `VADAudioBuffer` samt Transkriptions-Thread; das STT-Modell wird nur einmal beim Start geladen. Die Verarbeitung läuft als Producer-Consumer-Pattern über drei Stufen:
 
-1. **Audio-Empfang:** PJSIP liefert alle 20ms einen PCM-Frame über den `TranscriptionPort`. Dieser schiebt die Bytes in den `VADAudioBuffer` und parallel in den WAV-Recorder.
+1. **Audio-Empfang:** PJSIP liefert alle 20ms einen PCM-Frame über den `TranscriptionPort` (`sipstuff/sip_media.py`). Dieser schiebt die Bytes in den `VADAudioBuffer` und parallel in den RX-`WavRecorder`.
 
-2. **VAD-Chunking:** Der `VADAudioBuffer` analysiert jedes 10ms-Fenster per RMS. Erkennt er nach Sprache eine Pause (300ms Stille) oder erreicht das Maximum (5s), schneidet er einen Chunk ab und signalisiert per `threading.Event`.
+2. **VAD-Chunking:** Der `VADAudioBuffer` (`sipstuff/audio.py`) analysiert jedes 10ms-Fenster per RMS. Erkennt er nach Sprache eine Pause (Standard 300ms Stille) oder erreicht das Maximum (Standard 5s), schneidet er einen Chunk ab und signalisiert per `threading.Event`.
 
-3. **Transkription:** Der `TranscriptionThread` läuft als Daemon-Thread. Er lädt das Whisper-Modell einmalig beim Start und wartet dann in einer Schleife auf fertige Chunks. Sobald ein Chunk bereitsteht, wird `model.transcribe()` aufgerufen – das Modell bleibt persistent im Speicher.
+3. **Transkription:** Der `LiveTranscriptionThread` (`sipstuff/stt/live.py`) läuft als Daemon-Thread und wartet in einer Schleife auf fertige Chunks. Pro Chunk wird das Modell (faster-whisper oder OpenVINO) aufgerufen; bei faster-whisper mit `beam_size=5` und aktivem Whisper-VAD-Filter. Beim Auflegen werden restliche Audiodaten noch geflusht.
 
-Für die TX-Aufnahme (eigenes Mikrofon) hängt sich ein separater `CapturePort` an das Capture-Device von PJSIP und schreibt die Frames in einen eigenen `WavRecorder`. Das Mischen erfolgt erst nach dem Call, indem beide WAV-Dateien eingelesen, auf gleiche Länge gebracht und dann addiert (Mono) bzw. interleaved (Stereo) werden.
+Der TX-Teil (`RecordingPort`) schreibt das gesendete Audio, also die abgespielte Ansage, in die TX-WAV. Beim Auflegen (`on_disconnected`) werden Audio-Stream und WAV-Recorder geschlossen und danach der Report-Callback für `--transcribe` gestartet.
 
 
 ## Vollständige Optionsübersicht
 
 ```
-python pjsip_live_transcribe.py --help
+python -m sipstuff.cli callee_live-transcribe --help
 ```
 
-| Option                 | Default              | Beschreibung                          |
-|------------------------|----------------------|---------------------------------------|
-| `--sip-uri`            | *(pflicht)*          | SIP-Ziel-URI                          |
-| `--sip-domain`         | `pbx.example.com`   | SIP-Domain / Registrar                |
-| `--sip-user`           | `1000`               | SIP-Benutzername                      |
-| `--sip-pass`           | `geheim`             | SIP-Passwort                          |
-| `--sip-port`           | `5060`               | Lokaler SIP-Port                      |
-| `--public-ip`          | *(leer)*             | Öffentliche IP für NAT                |
-| `--whisper-model`      | `base`               | Whisper-Modellgröße                   |
-| `--device`             | `cpu`                | `cpu` oder `cuda`                     |
-| `--language`           | *(auto)*             | Sprache erzwingen (z.B. `de`, `en`)   |
-| `--silence-threshold`  | `0.01`               | RMS-Schwellwert für Stille            |
-| `--silence-trigger`    | `0.3`                | Sek. Stille bis Transkription         |
-| `--max-chunk`          | `5.0`                | Max. Chunk-Dauer in Sekunden          |
-| `--min-chunk`          | `0.5`                | Min. Chunk-Dauer in Sekunden          |
-| `--wav-output`         | *(auto)*             | Eigener Pfad für RX-WAV              |
-| `--wav-dir`            | `.`                  | Verzeichnis für WAV-Dateien           |
-| `--no-wav`             | `false`              | Keine WAV-Aufnahme                    |
-| `--record-tx`          | `false`              | TX-Audio (Mikrofon) aufnehmen         |
-| `--mix-mode`           | `none`               | `none`, `mono` oder `stereo`          |
+| Option                     | Default                 | Beschreibung                                       |
+|----------------------------|-------------------------|----------------------------------------------------|
+| `--config`, `-c`           | *(leer)*                | YAML-Konfigurationsdatei                           |
+| `--server`, `-s`           | *(Config/Env)*          | PBX-Hostname oder -IP                              |
+| `--port`, `-p`             | `5060`                  | SIP-Port                                           |
+| `--user`, `-u`             | *(Config/Env)*          | SIP-Benutzername / Extension                       |
+| `--password`               | *(Config/Env)*          | SIP-Passwort                                       |
+| `--transport`              | `udp`                   | `udp`, `tcp` oder `tls`                            |
+| `--srtp`                   | `disabled`              | `disabled`, `optional` oder `mandatory`            |
+| `--local-port`             | *(auto)*                | Lokaler SIP-Bind-Port                              |
+| `--public-address`         | *(leer)*                | Öffentliche IP für SDP/Contact (NAT)               |
+| `--answer-delay`           | `1.0`                   | Sekunden bis zur Annahme                           |
+| `--no-auto-answer`         | `false`                 | Anrufe nicht automatisch annehmen                  |
+| `--stt-backend`            | `faster-whisper`        | `faster-whisper` oder `openvino`                   |
+| `--stt-model`              | `base`                  | Whisper-Modellgröße oder HF-Modell-ID              |
+| `--stt-live-model`         | *(wie `--stt-model`)*   | Eigenes Modell für die Live-Transkription          |
+| `--stt-device`             | `cpu`                   | `cpu`, `cuda` oder `openvino`                      |
+| `--openvino-device`        | `CPU`                   | OpenVINO-Gerät (`CPU`, `GPU`, `GPU.0`, `AUTO`)     |
+| `--stt-language`           | *(auto)*                | Sprache erzwingen (z.B. `de`, `en`)                |
+| `--stt-data-dir`           | *(Backend-Default)*     | Modell-Cache-Verzeichnis                           |
+| `--vad-silence-threshold`  | `0.01`                  | RMS-Schwellwert für Stille                         |
+| `--vad-silence-trigger`    | `0.3`                   | Sek. Stille bis Transkription                      |
+| `--vad-max-chunk`          | `5.0`                   | Max. Chunk-Dauer in Sekunden                       |
+| `--vad-min-chunk`          | `0.5`                   | Min. Chunk-Dauer in Sekunden                       |
+| `--wav-output`             | *(auto)*                | Eigener Pfad für RX-WAV                            |
+| `--wav-output-tx`          | *(auto)*                | Eigener Pfad für TX-WAV                            |
+| `--wav-dir`                | `..`                    | Verzeichnis für WAV-Dateien                        |
+| `--no-wav`                 | `false`                 | Keine WAV-Aufnahme                                 |
+| `--transcribe`             | `false`                 | Nachtranskription der RX-Aufnahme + JSON-Report    |
+| `--wav-file`               | *(leer)*                | WAV-Ansage zu Gesprächsbeginn                      |
+| `--tts-text`               | *(leer)*                | TTS-Ansage zu Gesprächsbeginn                      |
+| `--tts-engine`             | `auto`                  | `auto`, `phonon` oder `piper`                      |
+| `--phonon-model` / `--phonon-voice` / `--phonon-lang` / `--phonon-voice-catalog` | `hf://gradium/phonon-40m-de` / `Anton` / `de` / *(ptts-Pin)* | Phonon-Einstellungen |
+| `--piper-model`            | `de_DE-thorsten-high`   | Piper-Modell (Fallback bzw. `--tts-engine piper`)  |
+| `--tts-data-dir`           | *(Default)*             | Piper-Datenverzeichnis (nur Piper)                 |
+| `--play-delay`             | `0.0`                   | Sekunden Wartezeit vor der Ansage                  |
+| `--audio-socket`           | *(leer)*                | Unix-Socket für Live-PCM (16 kHz, S16_LE, mono)    |
+| `--play-audio`             | `false`                 | Gegenseite lokal über sounddevice abspielen        |
+| `--audio-device`           | *(Default)*             | Ausgabegerät für `--play-audio`                    |
+| `--verbose`, `-v`          | `false`                 | DEBUG-Logging                                      |
+| `--pjsip-log-level`        | `3`                     | PJSIP-Log-Verbosität (0-6)                         |
+
+Weitere Netzwerk-/Transportoptionen (`--tls-verify`, `--rtp-port`, `--rtp-port-range`, `--no-rtp-randomize`, `--stun-servers`, `--ice`, `--turn-*`, `--keepalive`) entsprechen den anderen Subcommands, siehe `README.md`.
