@@ -6,6 +6,10 @@
 # Verwendung:
 #   podman-compose up -d
 #   podman-compose down
+#
+# STT: Parakeet (Standard). Zurueck zu Whisper:
+#   STT_BACKEND=faster-whisper STT_MODEL_1001=large-v3 STT_LIVE_MODEL_1001=base \
+#   STT_MODEL_1004=base podman-compose up -d
 # =============================================================
 
 services:
@@ -38,6 +42,7 @@ services:
       asterisk:
         condition: service_healthy
     environment:
+      SIP_STT_LIVE_BACKEND: "${STT_BACKEND:-parakeet}"
       LOG_LEVEL: "3"
       HF_HOME: /hf-cache
       HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-1}"
@@ -79,8 +84,9 @@ services:
         --tts-data-dir /piper-models
         --tts-text "Willkommen! Sie sind mit dem automatischen Anrufbeantworter verbunden. ... Bitte hinterlassen Sie eine Nachricht nach dem Signalton."
         --wav-dir /recordings
-        --stt-model large-v3
-        --stt-live-model base
+        --stt-backend ${STT_BACKEND:-parakeet}
+        --stt-model ${STT_MODEL_1001:-sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8}
+        --stt-live-model ${STT_LIVE_MODEL_1001:-sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8}
         --stt-data-dir /whisper-models
         --stt-language de
         --transcribe
@@ -148,6 +154,7 @@ services:
       asterisk:
         condition: service_healthy
     environment:
+      SIP_STT_LIVE_BACKEND: "${STT_BACKEND:-parakeet}"
       LOG_LEVEL: "3"
       HF_HOME: /hf-cache
       HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-1}"
@@ -187,6 +194,7 @@ services:
         --tts-text "Willkommen! Sie sind mit dem Echtzeit-TTS-Client verbunden."
         --answer-delay 1.0
         --interactive
-        --stt-model base
+        --stt-backend ${STT_BACKEND:-parakeet}
+        --stt-model ${STT_MODEL_1004:-sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8}
         --stt-data-dir /whisper-models
         --stt-language de

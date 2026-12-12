@@ -44,6 +44,7 @@ Other Python dependencies: `pydantic`, `ruamel.yaml`, `loguru`, `tabulate`, `sou
 Optional extras (installable via `pip install sipstuff[extra]`):
 - **`cuda`** — NVIDIA CUDA libraries for GPU-accelerated STT (`nvidia-cublas-cu12`, `nvidia-cudnn-cu12`)
 - **`openvino`** — Intel OpenVINO backend for STT (`optimum-intel[openvino]`)
+- **`parakeet`** — NVIDIA Parakeet TDT 0.6B v3 (int8, CPU) backend for STT via `sherpa-onnx`; the model is downloaded on first use and the language is auto-detected (see [Parakeet backend](#parakeet-stt-backend))
 - **`training`** — Voice training utilities (`pynput`, `PySide6`)
 
 For TTS support: `ptts` (≥0.8.5, Phonon, default engine, no PyTorch) and `piper-tts` (Piper, fallback engine) are included as dependencies and work directly with Python 3.14.
@@ -152,7 +153,19 @@ python -m sipstuff.cli stt recording.wav --backend openvino --model OpenVINO/whi
 
 # OpenVINO on an Intel GPU
 python -m sipstuff.cli stt recording.wav --backend openvino --model OpenVINO/whisper-base-int8-ov --openvino-device GPU
+
+# Parakeet backend (sherpa-onnx, CPU, language auto-detected)
+python -m sipstuff.cli stt recording.wav --backend parakeet --json
 ```
+
+#### Parakeet STT backend
+
+`--backend parakeet` / `--stt-backend parakeet` (`SIP_STT_BACKEND=parakeet`, `SIP_STT_LIVE_BACKEND=parakeet` for live transcription only) runs NVIDIA Parakeet TDT 0.6B v3 (int8 ONNX, 25 European languages) in-process through `sherpa-onnx` on the CPU. Install with `pip install sipstuff[parakeet]` (included in the Docker image).
+
+- **Model:** when no model is configured it uses `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` (not the Whisper default `base`/`medium`). On first use the files (~670 MB) are downloaded from the Hugging Face repo `csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` into `<data-dir>/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/` (`--stt-data-dir` / `--data-dir`, default `~/.local/share/faster-whisper-models`); afterwards it runs fully offline. `--stt-model` / `--model` may instead be an existing local directory (containing `encoder*.onnx`, `decoder*.onnx`, `joiner*.onnx`, `tokens.txt`), a `sherpa-onnx-*` model name or a Hugging Face repo id.
+- **Language:** auto-detected; a configured `--language` / `--stt-language` is accepted but not passed to the model. `language` and `language_probability` are `null` in the JSON output.
+- **Device:** CPU only; `--device cuda` is rejected with an error. `--compute-type` and the VAD filter do not apply.
+- **Long files:** audio over 40 s is split at the quietest point near each 40 s boundary and decoded piece by piece (one segment per piece), because memory use of a single offline stream grows steeply with length.
 
 The `--json` flag outputs structured JSON including segment timestamps, audio duration, and language probability:
 
@@ -172,13 +185,13 @@ The `--json` flag outputs structured JSON including segment timestamps, audio du
 | Flag               | Description                                                                               |
 |--------------------|-------------------------------------------------------------------------------------------|
 | `wav` (positional) | Path to WAV file to transcribe                                                            |
-| `--backend`        | STT backend: `faster-whisper` (default) or `openvino`                                     |
+| `--backend`        | STT backend: `faster-whisper` (default), `openvino` or `parakeet`                         |
 | `--model`, `-m`    | Whisper model size or HuggingFace model ID (default: `medium`)                            |
 | `--language`, `-l` | Language code (default: `de`)                                                             |
 | `--device`         | Compute device: `cpu` or `cuda` (default: `cpu`); faster-whisper only                     |
 | `--openvino-device` | OpenVINO device for `--backend openvino`: `CPU` (default), `GPU`, `GPU.0`, `AUTO`        |
 | `--compute-type`   | Quantization: `int8`, `float16`, `float32` (auto-selected by default)                     |
-| `--data-dir`       | Directory for Whisper models (default: `~/.local/share/faster-whisper-models`)            |
+| `--data-dir`       | Directory for STT models (default: `~/.local/share/faster-whisper-models`)                |
 | `--json`           | Output result as JSON with metadata and segment timestamps                                |
 | `--no-vad`         | Disable Silero VAD pre-filtering (VAD is on by default, recommended for phone recordings) |
 | `--verbose`, `-v`  | Debug logging                                                                             |
@@ -344,10 +357,10 @@ When `--transcribe` is used with `--record`, a JSON call report is written next 
 | `--transcribe`      | Transcribe recorded audio via STT and write a JSON call report (requires `--record`)     |
 | `--live-transcribe` | Live STT of remote audio during the call (real-time output to console)                   |
 | `--control-socket`  | Remote-interactive mode via Unix socket, see [below](#remote-control-via-unix-socket-call---control-socket) (env: `SIP_CONTROL_SOCKET`) |
-| `--stt-backend`     | STT backend: `faster-whisper` (default) or `openvino`                                    |
+| `--stt-backend`     | STT backend: `faster-whisper` (default), `openvino` or `parakeet`                        |
 | `--stt-model`       | Whisper model size for transcription (default: `medium`)                                 |
 | `--stt-language`    | Language code for STT transcription (default: from config, then `de`)                    |
-| `--stt-data-dir`    | Directory for Whisper STT models (default: `~/.local/share/faster-whisper-models`)       |
+| `--stt-data-dir`    | Directory for STT models (default: `~/.local/share/faster-whisper-models`)               |
 
 **Live VAD (for `--live-transcribe`):**
 
@@ -522,13 +535,13 @@ python -m sipstuff.cli callee_realtime-tts \
 
 | Flag               | Description                                                  |
 |--------------------|--------------------------------------------------------------|
-| `--stt-backend`    | STT backend: `faster-whisper` (default) or `openvino`        |
+| `--stt-backend`    | STT backend: `faster-whisper` (default), `openvino` or `parakeet` |
 | `--stt-model`      | Whisper model size or HuggingFace model ID (default: `base`) |
 | `--stt-live-model` | Separate smaller model for live transcription                |
 | `--stt-device`     | Compute device: `cpu` or `cuda`                              |
 | `--openvino-device` | OpenVINO device: `CPU` (default), `GPU`, `GPU.0`, `AUTO`    |
 | `--stt-language`   | Language code for STT                                        |
-| `--stt-data-dir`   | Whisper model cache directory                                |
+| `--stt-data-dir`   | STT model cache directory (Whisper, Parakeet)                |
 
 **Live VAD:**
 
@@ -584,7 +597,7 @@ python -m sipstuff.cli callee_live-transcribe \
 
 | Flag                      | Description                                                             |
 |---------------------------|-------------------------------------------------------------------------|
-| `--stt-backend`           | STT backend: `faster-whisper` (default) or `openvino`                   |
+| `--stt-backend`           | STT backend: `faster-whisper` (default), `openvino` or `parakeet`       |
 | `--stt-model`             | Whisper model (default: `base`)                                         |
 | `--stt-live-model`        | Separate smaller model for live transcription                           |
 | `--stt-device`            | Compute device: `cpu` or `cuda`                                         |
@@ -1287,6 +1300,7 @@ Non-standard formats (stereo, different bit depths/rates) will produce warnings 
 
 Optional build args:
 - `INSTALL_CUDA=true`: installs NVIDIA CUDA runtime libs for faster-whisper GPU inference
+- `sherpa-onnx` (Parakeet STT backend, ~16 MB wheels) is installed by default via `requirements.txt`; the Parakeet model is not baked in but downloaded into the STT data dir on first use.
 - `INSTALL_OPENVINO=true`: installs `optimum-intel[openvino]` with CPU-only PyTorch for the OpenVINO STT backend. On amd64 it also installs the Intel OpenCL runtime (legacy release for Gen8–Gen11 graphics, current release for Gen12+), so `--openvino-device GPU` works when the container gets `/dev/dri/renderD*` and the host's `render` group as a supplemental group. arm64 images are CPU-only.
 
 ```bash

@@ -1,6 +1,6 @@
 # sipstuff/transcribe — Live Transcription of Incoming SIP Calls
 
-Real-time transcription of incoming SIP calls using VAD-based audio chunking and Faster Whisper (or OpenVINO). `SipCalleeLiveTranscribeCall` is the call handler behind the `callee_live-transcribe` CLI subcommand: it taps the incoming audio stream on the PJSIP conference bridge via a `TranscriptionPort` and feeds detected speech segments to a background transcription thread. Optionally, a WAV file or TTS-synthesised announcement is played at the start of the call, and RX/TX audio is recorded to WAV files.
+Real-time transcription of incoming SIP calls using VAD-based audio chunking and Faster Whisper (or OpenVINO / NVIDIA Parakeet). `SipCalleeLiveTranscribeCall` is the call handler behind the `callee_live-transcribe` CLI subcommand: it taps the incoming audio stream on the PJSIP conference bridge via a `TranscriptionPort` and feeds detected speech segments to a background transcription thread. Optionally, a WAV file or TTS-synthesised announcement is played at the start of the call, and RX/TX audio is recorded to WAV files.
 
 This subpackage contains no CLI of its own. The `callee_live-transcribe` handler `cmd_callee_live_transcribe()` in `sipstuff/cli.py` builds the per-call objects (`VADAudioBuffer`, `LiveTranscriptionThread`, `WavRecorder`s), passes them to this class through a call factory, and runs `SipCallee` (see `sipstuff/sip_callee.py`).
 
@@ -147,7 +147,7 @@ Transcription output is logged at INFO level in the format:
 
 The first timestamp is wall-clock time; the second is relative call duration. Recognised segments are also collected in `segments` (used for the `live_transcript` field of the JSON report).
 
-Compute type defaults to `int8` on CPU and `float16` on CUDA (`SttConfig.compute_type` overrides); with `--stt-backend openvino` a Hugging Face ASR pipeline on `--openvino-device` is used instead. After `stop()`, `flush_remaining()` is called to transcribe any leftover audio before the thread exits.
+Compute type defaults to `int8` on CPU and `float16` on CUDA (`SttConfig.compute_type` overrides); with `--stt-backend openvino` a Hugging Face ASR pipeline on `--openvino-device` is used instead; with `--stt-backend parakeet` each chunk is decoded by a sherpa-onnx `OfflineRecognizer` (Parakeet TDT 0.6B v3 int8, CPU, language auto-detected, `--stt-language` ignored). After `stop()`, `flush_remaining()` is called to transcribe any leftover audio before the thread exits.
 
 ---
 
@@ -232,6 +232,7 @@ onFrameReceived() called every ~20 ms
 | `pjsua2` | PJSIP SWIG Python bindings — must be compiled from source (`dist_scripts/install_pjsip.sh` or the Dockerfile) |
 | `faster_whisper` | CTranslate2-based Whisper inference (`pip install faster-whisper`) |
 | `optimum-intel[openvino]` | Optional OpenVINO backend (`--stt-backend openvino`) |
+| `sherpa-onnx` | Optional Parakeet backend (`--stt-backend parakeet`); model auto-downloaded into `--stt-data-dir` on first use |
 | `numpy` | PCM-to-float32 conversion, RMS computation, WAV mixing |
 | `loguru` | Structured logging throughout |
 | `sipstuff.audio` | `VADAudioBuffer`, `WavRecorder`, `ensure_wav_16k_mono`, `resample_linear` |
@@ -275,8 +276,8 @@ Further shared options (`--tls-verify`, `--rtp-port`, `--rtp-port-range`, `--no-
 
 | Argument | Default | Description |
 |---|---|---|
-| `--stt-backend {faster-whisper,openvino}` | `faster-whisper` | STT backend |
-| `--stt-model MODEL` | `base` | Model size (`tiny`, `base`, `small`, `medium`, `large-v3`) or Hugging Face model ID; used for the post-call `--transcribe` |
+| `--stt-backend {faster-whisper,openvino,parakeet}` | `faster-whisper` | STT backend |
+| `--stt-model MODEL` | `base` | Model size (`tiny`, `base`, `small`, `medium`, `large-v3`) or Hugging Face model ID (parakeet: local directory or `sherpa-onnx-*` name, default `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`); used for the post-call `--transcribe` |
 | `--stt-live-model MODEL` | same as `--stt-model` | Model for live transcription |
 | `--stt-device {cpu,cuda,openvino}` | `cpu` | Compute device |
 | `--openvino-device DEV` | `CPU` | OpenVINO device, e.g. `GPU`, `GPU.0`, `AUTO` |

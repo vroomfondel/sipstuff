@@ -338,15 +338,19 @@ class PlaybackSequence(BaseModel):
     segments: list[PlaybackSegment] = Field(default_factory=list)
 
 
+PARAKEET_DEFAULT_MODEL = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+
+
 class SttConfig(BaseModel):
-    """Speech-to-text configuration for Whisper-based transcription.
+    """Speech-to-text configuration for Whisper-based and Parakeet transcription.
 
     Unifies naming across ``call`` (``--stt-model``) and ``callee_live-transcribe``
     (``--whisper-model``) subcommands.
 
     Attributes:
-        backend: STT backend engine (``"faster-whisper"`` or ``"openvino"``).
-        model: Whisper model size (e.g. ``"base"``, ``"small"``, ``"large-v3"``).
+        backend: STT backend engine (``"faster-whisper"``, ``"openvino"`` or ``"parakeet"``).
+        model: Whisper model size (e.g. ``"base"``, ``"small"``, ``"large-v3"``); for ``"parakeet"`` a sherpa-onnx
+            model name or local directory (default: ``PARAKEET_DEFAULT_MODEL`` when not set explicitly).
         language: BCP-47 language code for transcription; ``None`` = auto-detect.
         device: Compute device (``"cpu"`` or ``"cuda"``).
         compute_type: Quantization type (e.g. ``"int8"``, ``"float16"``);
@@ -355,8 +359,8 @@ class SttConfig(BaseModel):
         live_transcribe: Enable live STT during a call via ``TranscriptionPort``.
     """
 
-    backend: Literal["faster-whisper", "openvino"] = Field(
-        default="faster-whisper", description="STT backend engine (faster-whisper or openvino)"
+    backend: Literal["faster-whisper", "openvino", "parakeet"] = Field(
+        default="faster-whisper", description="STT backend engine (faster-whisper, openvino or parakeet)"
     )
     model: str = Field(default="base", description="Whisper model size")
     language: str | None = Field(default=None, description="Language code for transcription")
@@ -368,6 +372,12 @@ class SttConfig(BaseModel):
     model_type: Literal["whisper"] = Field(
         default="whisper", description="STT model type. At the moment only whisper available."
     )
+
+    @model_validator(mode="after")
+    def _default_model_for_backend(self) -> "SttConfig":
+        if self.backend == "parakeet" and "model" not in self.model_fields_set:
+            self.model = PARAKEET_DEFAULT_MODEL
+        return self
 
 
 class VadConfig(BaseModel):

@@ -2,7 +2,7 @@
 
 ## Was macht der Subcommand?
 
-`callee_live-transcribe` registriert sich an einer PBX, nimmt **eingehende** SIP-Anrufe automatisch an und transkribiert die Gegenseite **in Echtzeit** mit [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (alternativ OpenVINO). Optional wird vorher eine Ansage (WAV oder TTS) abgespielt, die Gespräche werden als WAV aufgenommen und nach dem Anruf lässt sich die komplette Aufnahme noch einmal transkribieren (JSON-Report).
+`callee_live-transcribe` registriert sich an einer PBX, nimmt **eingehende** SIP-Anrufe automatisch an und transkribiert die Gegenseite **in Echtzeit** mit [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (alternativ OpenVINO oder NVIDIA Parakeet). Optional wird vorher eine Ansage (WAV oder TTS) abgespielt, die Gespräche werden als WAV aufgenommen und nach dem Anruf lässt sich die komplette Aufnahme noch einmal transkribieren (JSON-Report).
 
 Der Call-Handler (`SipCalleeLiveTranscribeCall`) liegt in `sipstuff/transcribe/pjsip_live_transcribe.py`; die Verdrahtung (Pro-Call-Puffer, STT-Thread, Aufnahme) steht in `cmd_callee_live_transcribe()` in `sipstuff/cli.py`.
 
@@ -18,6 +18,8 @@ pip install faster-whisper
 ```
 
 Für das OpenVINO-Backend (`--stt-backend openvino`): `pip install optimum-intel[openvino]` (im Docker-Image per Build-Arg `INSTALL_OPENVINO=true`).
+
+Für das Parakeet-Backend (`--stt-backend parakeet`, NVIDIA Parakeet TDT 0.6B v3 int8 über `sherpa-onnx`, nur CPU): `pip install sipstuff[parakeet]` bzw. `pip install sherpa-onnx` (im Docker-Image enthalten). Das Modell (~670 MB, `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`) wird beim ersten Start von Hugging Face in `--stt-data-dir` (Unterverzeichnis `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`) geladen und läuft danach komplett offline. Ohne `--stt-model` wird automatisch dieses Modell verwendet; `--stt-model` darf auch ein lokales Modellverzeichnis sein. Die Sprache wird automatisch erkannt, `--stt-language` wird ignoriert.
 
 ### PJSUA2 Python-Bindings
 
@@ -75,7 +77,7 @@ Ohne `--stt-language` erkennt Whisper die Sprache automatisch. Für deutsche Ges
 
 Mit `--stt-live-model` lässt sich für die Live-Transkription ein kleineres Modell wählen (z.B. `base`), während `--stt-model` für die vollständige Nachtranskription (`--transcribe`) gilt. Das Live-Modell wird einmal beim Start geladen und von allen Anrufen geteilt. Mit `--stt-data-dir` wird das Modell-Cache-Verzeichnis festgelegt.
 
-Backend und Gerät: `--stt-backend {faster-whisper,openvino}`, `--stt-device {cpu,cuda,openvino}` und für OpenVINO `--openvino-device` (`CPU`, `GPU`, `GPU.0`, `AUTO`).
+Backend und Gerät: `--stt-backend {faster-whisper,openvino,parakeet}`, `--stt-device {cpu,cuda,openvino}` und für OpenVINO `--openvino-device` (`CPU`, `GPU`, `GPU.0`, `AUTO`).
 
 ### VAD / Chunking-Parameter
 
@@ -168,7 +170,7 @@ Pro eingehendem Anruf entsteht ein eigener `VADAudioBuffer` samt Transkriptions-
 
 2. **VAD-Chunking:** Der `VADAudioBuffer` (`sipstuff/audio.py`) analysiert jedes 10ms-Fenster per RMS. Erkennt er nach Sprache eine Pause (Standard 300ms Stille) oder erreicht das Maximum (Standard 5s), schneidet er einen Chunk ab und signalisiert per `threading.Event`.
 
-3. **Transkription:** Der `LiveTranscriptionThread` (`sipstuff/stt/live.py`) läuft als Daemon-Thread und wartet in einer Schleife auf fertige Chunks. Pro Chunk wird das Modell (faster-whisper oder OpenVINO) aufgerufen; bei faster-whisper mit `beam_size=5` und aktivem Whisper-VAD-Filter. Beim Auflegen werden restliche Audiodaten noch geflusht.
+3. **Transkription:** Der `LiveTranscriptionThread` (`sipstuff/stt/live.py`) läuft als Daemon-Thread und wartet in einer Schleife auf fertige Chunks. Pro Chunk wird das Modell (faster-whisper, OpenVINO oder Parakeet) aufgerufen; bei faster-whisper mit `beam_size=5` und aktivem Whisper-VAD-Filter. Beim Auflegen werden restliche Audiodaten noch geflusht.
 
 Der TX-Teil (`RecordingPort`) schreibt das gesendete Audio, also die abgespielte Ansage, in die TX-WAV. Beim Auflegen (`on_disconnected`) werden Audio-Stream und WAV-Recorder geschlossen und danach der Report-Callback für `--transcribe` gestartet.
 
@@ -192,7 +194,7 @@ python -m sipstuff.cli callee_live-transcribe --help
 | `--public-address`         | *(leer)*                | Öffentliche IP für SDP/Contact (NAT)               |
 | `--answer-delay`           | `1.0`                   | Sekunden bis zur Annahme                           |
 | `--no-auto-answer`         | `false`                 | Anrufe nicht automatisch annehmen                  |
-| `--stt-backend`            | `faster-whisper`        | `faster-whisper` oder `openvino`                   |
+| `--stt-backend`            | `faster-whisper`        | `faster-whisper`, `openvino` oder `parakeet`       |
 | `--stt-model`              | `base`                  | Whisper-Modellgröße oder HF-Modell-ID              |
 | `--stt-live-model`         | *(wie `--stt-model`)*   | Eigenes Modell für die Live-Transkription          |
 | `--stt-device`             | `cpu`                   | `cpu`, `cuda` oder `openvino`                      |

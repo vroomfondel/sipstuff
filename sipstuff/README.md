@@ -124,8 +124,8 @@ __init__.py
 
 | Name               | Type      | Purpose                                                     |
 |--------------------|-----------|-------------------------------------------------------------|
-| `transcribe_wav()` | function  | Transcribe a WAV file to text with faster-whisper           |
-| `SttError`         | exception | Raised when faster-whisper is absent or transcription fails |
+| `transcribe_wav()` | function  | Transcribe a WAV file (faster-whisper, OpenVINO or Parakeet) |
+| `SttError`         | exception | Raised when the selected backend is absent or transcription fails |
 
 ### `audio.py`
 
@@ -626,7 +626,7 @@ python -m sipstuff.cli tts "Text" -o out.wav --tts-engine piper \
 
 ### `stt` subcommand
 
-Transcribe a WAV file to text using faster-whisper.
+Transcribe a WAV file to text using faster-whisper, OpenVINO or Parakeet (`--backend`).
 
 ```bash
 # Basic transcription (German, medium model)
@@ -640,16 +640,20 @@ python -m sipstuff.cli stt recording.wav --no-vad
 
 # Use CUDA for faster inference
 python -m sipstuff.cli stt recording.wav --device cuda --compute-type float16
+
+# Parakeet (sherpa-onnx, CPU; model downloaded on first use, language auto-detected)
+python -m sipstuff.cli stt recording.wav --backend parakeet --json
 ```
 
 | Argument           | Description                                                                                 |
 |--------------------|---------------------------------------------------------------------------------------------|
 | `wav`              | Path to WAV file to transcribe (positional)                                                 |
-| `--model`, `-m`    | Whisper model size: `tiny` / `base` / `small` / `medium` / `large-v3`                       |
-| `--language`, `-l` | Language code (default: `de`)                                                               |
+| `--backend`        | `faster-whisper` (default), `openvino` or `parakeet`                                        |
+| `--model`, `-m`    | Whisper model size: `tiny` / `base` / `small` / `medium` / `large-v3`; parakeet: local model directory or `sherpa-onnx-*` name (default `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`) |
+| `--language`, `-l` | Language code (default: `de`; ignored by parakeet, which auto-detects)                      |
 | `--device`         | Compute device: `cpu` (default) or `cuda`                                                   |
 | `--compute-type`   | Quantization: `int8` / `float16` / `float32`                                                |
-| `--data-dir`       | Directory for Whisper model cache                                                           |
+| `--data-dir`       | Directory for the STT model cache (Whisper, Parakeet)                                       |
 | `--json`           | Output result as JSON with `audio_duration`, `language`, `language_probability`, `segments` |
 | `--no-vad`         | Disable Silero VAD pre-filtering                                                            |
 | `--verbose`, `-v`  | Enable DEBUG logging                                                                        |
@@ -755,7 +759,7 @@ python -m sipstuff.cli call --config sip.yaml --dest +491234567890 --wav alert.w
 | `--transcribe`       | Transcribe recorded audio and write a JSON call report (requires `--record`) |
 | `--stt-model`        | Whisper model size for transcription                                         |
 | `--stt-language`     | Language code for STT (default: from config/env, then `de`)                  |
-| `--stt-data-dir`     | Directory for Whisper model cache                                            |
+| `--stt-data-dir`     | Directory for the STT model cache (Whisper, Parakeet)                        |
 
 **NAT traversal:**
 
@@ -965,6 +969,8 @@ print(meta)
 `faster_whisper` is an optional dependency.  If not installed, `transcribe_wav`
 raises `SttError("faster-whisper not available...")` rather than an
 `ImportError` at import time.
+
+**Parakeet backend** (`backend="parakeet"`, config `SttConfig.backend`, `SIP_STT_BACKEND` / `SIP_STT_LIVE_BACKEND`): NVIDIA Parakeet TDT 0.6B v3 (int8 ONNX) run in-process via the optional `sherpa-onnx` package (`pip install sipstuff[parakeet]`), CPU only (`device="cuda"` raises `SttError`).  `model=None` / an unset `SttConfig.model` selects `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`; it is downloaded from Hugging Face (`csukuangfj/…`, ~670 MB) into `<data_dir>/<model name>/` on first use and runs offline afterwards.  `model` may also be an existing local directory with `encoder*.onnx`, `decoder*.onnx`, `joiner*.onnx` and `tokens.txt`.  The language is auto-detected (a configured `language` is ignored; `meta["language"]` and `meta["language_probability"]` are `None`).  Audio longer than 40 s is split at silences and decoded in pieces, one segment per piece.  `SttError("Parakeet STT not available...")` is raised when `sherpa-onnx` is missing.
 
 **Silero VAD** (`vad_filter=True`) is strongly recommended for phone call
 recordings, which contain silence, ringing tones, and DTMF.  Disable only if

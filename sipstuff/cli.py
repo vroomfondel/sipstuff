@@ -169,16 +169,17 @@ def _add_stt_args(parser: argparse.ArgumentParser) -> None:
         "--stt-backend",
         "--backend",
         dest="stt_backend",
-        choices=["faster-whisper", "openvino"],
-        default="faster-whisper",
-        help="STT backend engine (default: faster-whisper)",
+        choices=["faster-whisper", "openvino", "parakeet"],
+        default=None,
+        help="STT backend engine (default: faster-whisper, or SIP_STT_BACKEND / config file)",
     )
     parser.add_argument(
         "--stt-model",
         "--whisper-model",
         dest="whisper_model",
-        default="base",
-        help="Whisper model size or HuggingFace model ID (default: base)",
+        default=None,
+        help="Whisper model size or HuggingFace model ID (default: base); for --stt-backend parakeet a "
+        "sherpa-onnx model name or local directory (default: sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8)",
     )
     parser.add_argument(
         "--stt-live-model",
@@ -207,7 +208,7 @@ def _add_stt_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--stt-data-dir",
         dest="stt_data_dir",
-        help="Model cache directory for Whisper STT models",
+        help="Model cache directory for STT models (Whisper, Parakeet)",
     )
 
 
@@ -574,16 +575,28 @@ def parse_args() -> argparse.Namespace:
     wy_parser.add_argument("--verbose", "-v", action="store_true", help="Verbose logging (DEBUG level)")
 
     # ── stt subcommand ──────────────────────────────────────────────
-    stt_parser = sub.add_parser("stt", help="Transcribe a WAV file to text using faster-whisper")
+    stt_parser = sub.add_parser("stt", help="Transcribe a WAV file to text (faster-whisper, OpenVINO or Parakeet)")
     stt_parser.add_argument("wav", help="Path to WAV file to transcribe")
     stt_parser.add_argument(
         "--backend",
-        choices=["faster-whisper", "openvino"],
+        "--stt-backend",
+        dest="backend",
+        choices=["faster-whisper", "openvino", "parakeet"],
         default="faster-whisper",
         help="STT backend engine (default: faster-whisper)",
     )
-    stt_parser.add_argument("--model", "-m", help="Whisper model size or HuggingFace model ID (default: medium)")
-    stt_parser.add_argument("--language", "-l", default="de", help="Language code for transcription (default: de)")
+    stt_parser.add_argument(
+        "--model",
+        "-m",
+        help="Whisper model size or HuggingFace model ID (default: medium); for --backend parakeet a "
+        "sherpa-onnx model name or local directory (default: sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8)",
+    )
+    stt_parser.add_argument(
+        "--language",
+        "-l",
+        default="de",
+        help="Language code for transcription (default: de; ignored by parakeet, which auto-detects)",
+    )
     stt_parser.add_argument("--device", choices=["cpu", "cuda", "openvino"], help="Compute device (default: cpu)")
     stt_parser.add_argument(
         "--openvino-device",
@@ -595,7 +608,7 @@ def parse_args() -> argparse.Namespace:
     stt_parser.add_argument(
         "--data-dir",
         dest="data_dir",
-        help="Directory for Whisper models (default: ~/.local/share/faster-whisper-models)",
+        help="Directory for STT models (default: ~/.local/share/faster-whisper-models)",
     )
     stt_parser.add_argument(
         "--json", dest="json_output", action="store_true", help="Output result as JSON (includes metadata)"
@@ -759,14 +772,14 @@ def parse_args() -> argparse.Namespace:
     call_parser.add_argument(
         "--stt-data-dir",
         dest="stt_data_dir",
-        help="Directory for Whisper STT models (default: ~/.local/share/faster-whisper-models)",
+        help="Directory for STT models (default: ~/.local/share/faster-whisper-models)",
     )
     call_parser.add_argument(
         "--stt-backend",
         dest="stt_backend",
-        choices=["faster-whisper", "openvino"],
-        default="faster-whisper",
-        help="STT backend engine (default: faster-whisper)",
+        choices=["faster-whisper", "openvino", "parakeet"],
+        default=None,
+        help="STT backend engine (default: faster-whisper, or SIP_STT_BACKEND / config file)",
     )
     call_parser.add_argument(
         "--openvino-device",
@@ -777,7 +790,8 @@ def parse_args() -> argparse.Namespace:
     call_parser.add_argument(
         "--stt-model",
         dest="stt_model",
-        help="Whisper model size (tiny, base, small, medium, large-v3) or HuggingFace model ID for transcription (default: medium)",
+        help="Whisper model size (tiny, base, small, medium, large-v3) or HuggingFace model ID for transcription "
+        "(default: medium); for --stt-backend parakeet a sherpa-onnx model name or local directory",
         # one of: tiny.en, tiny, base.en, base, small.en, small, medium.en, medium, large-v1, large-v2, large-v3, large, distil-large-v2, distil-medium.en, distil-small.en, distil-large-v3, distil-large-v3.5, large-v3-turbo, turbo
     )
     call_parser.add_argument(
@@ -1276,9 +1290,11 @@ def cmd_call(args: argparse.Namespace) -> int:
         play_tx=args.play_tx,
         audio_device=_audio_device,
     )
+    stt_backend = args.stt_backend or config.stt.backend
+    stt_model_name = args.stt_model or (config.stt.model if stt_backend == config.stt.backend else None)
     stt_cfg = SttConfig(
-        backend=args.stt_backend,
-        model=args.stt_model or config.stt.model,
+        backend=stt_backend,
+        **({"model": stt_model_name} if stt_model_name else {}),
         language=args.stt_language or config.stt.language,
         device=config.stt.device,
         openvino_device=args.openvino_device or config.stt.openvino_device,
@@ -1569,12 +1585,9 @@ def cmd_callee_realtime_tts(args: argparse.Namespace) -> int:
     assert stt_live_cfg is not None  # guaranteed by model_validator
 
     # Pre-load live STT model at startup (avoids per-call load delay)
-    stt_model = None
-    _has_stt = getattr(args, "whisper_model", None) is not None
-    if _has_stt:
-        from sipstuff.stt import load_stt_model
+    from sipstuff.stt import load_stt_model
 
-        stt_model = load_stt_model(stt_live_cfg)
+    stt_model = load_stt_model(stt_live_cfg)
 
     # --- Per-call transcription callback ---
     def _on_call_ended(call: SipCalleeRealtimeTtsCall) -> None:

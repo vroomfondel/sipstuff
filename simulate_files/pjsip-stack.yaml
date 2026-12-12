@@ -114,10 +114,8 @@ spec:
         - "Willkommen! Sie sind mit dem automatischen Anrufbeantworter verbunden. ... Bitte hinterlassen Sie eine Nachricht nach dem Signalton."
         - --wav-dir
         - /recordings
-        - --stt-model
-        - large-v3
-        - --stt-live-model
-        - base
+        - --stt-backend
+        - parakeet
         - --stt-data-dir
         - /whisper-models
         - --stt-language
@@ -272,8 +270,8 @@ spec:
         - --answer-delay
         - "1.0"
         - --interactive
-        - --stt-model
-        - base
+        - --stt-backend
+        - parakeet
         - --stt-data-dir
         - /whisper-models
         - --stt-language

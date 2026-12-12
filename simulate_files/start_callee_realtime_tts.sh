@@ -53,6 +53,29 @@ if "$USE_OPENVINO"; then
   STT_DEVICE_FLAGS+=("--stt-backend" "openvino")
 fi
 
+if "$USE_CUDA" || "$USE_OPENVINO"; then
+  STT_BACKEND="${STT_BACKEND:-faster-whisper}"
+else
+  STT_BACKEND="${STT_BACKEND:-parakeet}"
+fi
+case "$STT_BACKEND" in
+  parakeet)
+    if "$USE_CUDA" || "$USE_OPENVINO"; then
+      echo "FEHLER: STT_BACKEND=parakeet läuft nur auf CPU, nicht mit --cuda/--openvino (STT_BACKEND=faster-whisper setzen)" >&2
+      exit 1
+    fi
+    STT_DEVICE_FLAGS=(--stt-backend parakeet)
+    STT_MODEL_FLAGS=()
+    ;;
+  faster-whisper)
+    STT_MODEL_FLAGS=(--stt-model base)
+    ;;
+  *)
+    echo "FEHLER: STT_BACKEND muss parakeet oder faster-whisper sein: ${STT_BACKEND}" >&2
+    exit 1
+    ;;
+esac
+
 data_dir="${SCRIPT_DIR}/../sipstuff_data.local"
 
 if ! [ -d "${data_dir}" ] ; then
@@ -97,7 +120,7 @@ podman run --rm -it --userns=keep-id:uid=1200,gid=1201 \
     --tts-text "Willkommen! Sie sind mit dem Echtzeit-TTS-Client verbunden." \
     --answer-delay 1.0 \
     --interactive \
-    --stt-model base \
+    "${STT_MODEL_FLAGS[@]}" \
     --stt-data-dir /whisper-models \
     --stt-language de \
     "${STT_DEVICE_FLAGS[@]}"

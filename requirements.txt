@@ -27,3 +27,6 @@ wyoming>=1.7.1
 
 # Optional: OpenVINO STT backend (Intel GPU / CPU) — install with: pip install sipstuff[openvino]
 # optimum-intel[openvino]
+
+# Parakeet STT backend (NVIDIA Parakeet TDT via sherpa-onnx, CPU); also available as: pip install sipstuff[parakeet]
+sherpa-onnx

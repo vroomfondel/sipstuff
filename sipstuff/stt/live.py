@@ -18,7 +18,13 @@ TranscriptCallback: TypeAlias = Callable[[str, float, float], None]
 
 from sipstuff.audio import VADAudioBuffer
 from sipstuff.sipconfig import SttConfig
-from sipstuff.stt.stt import FASTER_WHISPER_AVAILABLE, OPENVINO_AVAILABLE, load_stt_model
+from sipstuff.stt.stt import (
+    FASTER_WHISPER_AVAILABLE,
+    OPENVINO_AVAILABLE,
+    PARAKEET_AVAILABLE,
+    _parakeet_decode,
+    load_stt_model,
+)
 
 
 class LiveTranscriptionThread(threading.Thread):
@@ -52,7 +58,9 @@ class LiveTranscriptionThread(threading.Thread):
         if model is None:
             if self.stt_config.backend == "openvino" and not OPENVINO_AVAILABLE:
                 raise ImportError("OpenVINO STT not available. Install with: pip install optimum-intel[openvino]")
-            elif self.stt_config.backend != "openvino" and not FASTER_WHISPER_AVAILABLE:
+            elif self.stt_config.backend == "parakeet" and not PARAKEET_AVAILABLE:
+                raise ImportError("Parakeet STT not available. Install with: pip install sherpa-onnx")
+            elif self.stt_config.backend not in ("openvino", "parakeet") and not FASTER_WHISPER_AVAILABLE:
                 raise ImportError("faster-whisper not available. Install with: pip install faster-whisper")
         self._log = logger.bind(classname="LiveSTT")
         self.audio_buffer = audio_buffer
@@ -105,8 +113,8 @@ class LiveTranscriptionThread(threading.Thread):
     def _transcribe(self, audio: np.ndarray, chunk_start_sec: float, chunk_end_sec: float) -> None:
         """Transcribe a single audio chunk and record the result.
 
-        Dispatches to the appropriate backend (``_transcribe_faster_whisper``
-        or ``_transcribe_openvino``), logs the recognised text with absolute
+        Dispatches to the appropriate backend (``_transcribe_faster_whisper``,
+        ``_transcribe_openvino`` or ``_transcribe_parakeet``), logs the recognised text with absolute
         and relative timestamps, appends the segment to ``self.segments``, and
         invokes ``on_transcript`` if set.  Transcription errors are caught and
         logged without propagating.
@@ -129,6 +137,8 @@ class LiveTranscriptionThread(threading.Thread):
         try:
             if self.stt_config.backend == "openvino":
                 segment_texts = self._transcribe_openvino(audio)
+            elif self.stt_config.backend == "parakeet":
+                segment_texts = self._transcribe_parakeet(audio)
             else:
                 segment_texts = self._transcribe_faster_whisper(audio)
 
@@ -185,6 +195,10 @@ class LiveTranscriptionThread(threading.Thread):
         if chunks:
             return [c["text"].strip() for c in chunks if c.get("text", "").strip()]
         text = result.get("text", "").strip()
+        return [text] if text else []
+
+    def _transcribe_parakeet(self, audio: np.ndarray) -> list[str]:
+        text = _parakeet_decode(self.model, audio)
         return [text] if text else []
 
     def stop(self) -> None:

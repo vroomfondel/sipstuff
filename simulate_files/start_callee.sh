@@ -45,6 +45,29 @@ if "$USE_OPENVINO"; then
 fi
 
 SND_DEVICE_FLAGS=()
+
+if "$USE_CUDA" || "$USE_OPENVINO"; then
+  STT_BACKEND="${STT_BACKEND:-faster-whisper}"
+else
+  STT_BACKEND="${STT_BACKEND:-parakeet}"
+fi
+case "$STT_BACKEND" in
+  parakeet)
+    if "$USE_CUDA" || "$USE_OPENVINO"; then
+      echo "FEHLER: STT_BACKEND=parakeet läuft nur auf CPU, nicht mit --cuda/--openvino (STT_BACKEND=faster-whisper setzen)" >&2
+      exit 1
+    fi
+    STT_DEVICE_FLAGS=(--stt-backend parakeet)
+    STT_MODEL_FLAGS=()
+    ;;
+  faster-whisper)
+    STT_MODEL_FLAGS=(--stt-model large-v3 --stt-live-model base)
+    ;;
+  *)
+    echo "FEHLER: STT_BACKEND muss parakeet oder faster-whisper sein: ${STT_BACKEND}" >&2
+    exit 1
+    ;;
+esac
 #SND_DEVICE_FLAGS+=("-v" "/run/user/$(id -u)/pulse:/run/user/1200/pulse")
 #SND_DEVICE_FLAGS+=("-e" "PULSE_SERVER=unix:/run/user/1200/pulse/native")
 
@@ -94,8 +117,7 @@ podman run --rm -it --userns=keep-id:uid=1200,gid=1201 \
     --tts-data-dir /piper-models \
     --tts-text "Willkommen! Sie sind mit dem automatischen Anrufbeantworter verbunden. ... Bitte hinterlassen Sie eine Nachricht nach dem Signalton." \
     --wav-dir /recordings \
-    --stt-model large-v3 \
-    --stt-live-model base \
+    "${STT_MODEL_FLAGS[@]}" \
     --stt-data-dir /whisper-models \
     --stt-language de \
     --transcribe \

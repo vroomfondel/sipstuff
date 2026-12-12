@@ -31,7 +31,7 @@ networking; the clients register at `127.0.0.1:5060` and bind local SIP ports 50
 | `asterisk`                     | –    | –                       | SIP server (configs mounted read-only from this directory)                                        |
 | `pjsip-autoanswer-transcribe`  | 1001 | `callee_live-transcribe`| Answers, plays a TTS greeting, live-transcribes the caller, records WAVs to `/recordings`, writes a full transcription (`--transcribe`) after the call |
 | `pjsip-autoanswer`             | 1003 | `callee_autoanswer`     | Answers after 1.0 s and plays a TTS announcement (`--mode tts`)                                   |
-| `pjsip-realtime-tts`           | 1004 | `callee_realtime-tts`   | Answers after 1.0 s, speaks a greeting, `--interactive` live TTS from the console, STT with Whisper `base` |
+| `pjsip-realtime-tts`           | 1004 | `callee_realtime-tts`   | Answers after 1.0 s, speaks a greeting, `--interactive` live TTS from the console, STT with Parakeet |
 
 Extension 1002 is not a container: it is the external softphone (or the `start_caller.sh` caller).
 
@@ -70,6 +70,13 @@ downloaded on first use. Without it the container runs with `HF_HUB_OFFLINE=1` (
 `TTS_ENGINE=auto` falls back to Piper, `TTS_ENGINE=piper` is fully offline with the mounted Piper
 models. `--piper-model` and `--tts-data-dir` are always passed (used for `auto`/`piper`).
 Example: `TTS_ENGINE=piper ./start_callee.sh`.
+
+The scripts that run STT (`start_callee.sh`, `start_callee_realtime_tts.sh`, `start_caller.sh`) read
+`STT_BACKEND` (`parakeet` or `faster-whisper`). Default is `parakeet`: `--stt-backend parakeet` and no
+Whisper model flags (the model defaults to `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`). With
+`STT_BACKEND=faster-whisper` the scripts pass the former Whisper models (`large-v3` + live `base` for
+1001, `base` for 1004; `start_caller.sh` uses the CLI default). Example:
+`STT_BACKEND=faster-whisper ./start_callee.sh`.
 `start_callee.sh`, `start_callee_autoanswer.sh`, `start_callee_realtime_tts.sh` and
 `start_caller.sh` support GPU backends via command-line flags:
 
@@ -84,9 +91,14 @@ Example: `TTS_ENGINE=piper ./start_callee.sh`.
 ./start_callee.sh --openvino
 ```
 
+Parakeet is CPU only. Rule for the STT scripts: `--cuda` / `--openvino` default `STT_BACKEND` to
+`faster-whisper` (CUDA/OpenVINO then work as before, `--openvino` additionally passes
+`--stt-backend openvino`); explicitly combining `STT_BACKEND=parakeet` with either flag aborts with an
+error. Without GPU flags the default is `parakeet`.
+
 With `--cuda` the container gets `--device nvidia.com/gpu=all` and the clients that
 run STT (`start_callee.sh`, `start_callee_realtime_tts.sh`, `start_caller.sh`) get
-`--stt-device cuda`. With `--openvino`, `/dev/dri/renderD128` is mounted into the
+`--stt-device cuda` (parakeet is rejected here, see above). With `--openvino`, `/dev/dri/renderD128` is mounted into the
 container, group IDs 226, 993, 128 (render/video) are added and these clients get
 `--stt-backend openvino`. `start_callee_autoanswer.sh` has no STT, so only the GPU
 device flags and the image tag change there.
@@ -123,8 +135,17 @@ wget -P ../sipstuff_data.local/piper-models/ \
   https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high/de_DE-thorsten-high.onnx.json
 ```
 
-`./stack.sh start` aborts if `de_DE-thorsten-high.onnx` is missing. Whisper models
-(`large-v3`, `base`) are downloaded into `whisper-models` on first use.
+`./stack.sh start` aborts if `de_DE-thorsten-high.onnx` or the Parakeet model
+(`whisper-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/encoder.int8.onnx`) is missing.
+
+The STT clients use Parakeet (NVIDIA Parakeet TDT 0.6B v3 int8 via `sherpa-onnx`, CPU only, language
+auto-detected, so `--stt-language` is ignored). Its ~640 MB are fetched from Hugging Face (ungated, no
+token) into `whisper-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/` on first use and are offline
+afterwards. The standalone scripts mount `whisper-models` writable (first use downloads); the kube pod
+and Compose mount it read-only, so run `./start_callee.sh` once (stop after the download) before
+`./stack.sh start` or Compose. Whisper models (`--stt-backend faster-whisper`) are downloaded into the same directory on
+first use. The image must contain `sherpa-onnx` (in `requirements.txt`): rebuild with `make build` if
+the published `xomoxcc/sipstuff:latest` predates it.
 
 ### 3. Start the stack
 
@@ -134,7 +155,7 @@ wget -P ../sipstuff_data.local/piper-models/ \
 ./stack.sh start
 ```
 
-`start` checks the Piper model, stores a Hugging Face token as podman secret if one is
+`start` checks the Piper and Parakeet models, stores a Hugging Face token as podman secret if one is
 available, runs `podman kube play pjsip-stack.yaml --replace` and waits for Asterisk on port 5060.
 
 **Option B – podman-compose:**
@@ -143,7 +164,9 @@ available, runs `podman kube play pjsip-stack.yaml --replace` and waits for Aste
 podman-compose up -d
 ```
 
-Compose uses `TTS_ENGINE` (default `phonon`, no Piper fallback) and mounts `hf-cache`; see "Hugging Face Token /
+Compose uses `STT_BACKEND` (default `parakeet`; switch back with
+`STT_BACKEND=faster-whisper STT_MODEL_1001=large-v3 STT_LIVE_MODEL_1001=base STT_MODEL_1004=base podman-compose up -d`,
+the model variables default to the Parakeet model) and `TTS_ENGINE` (default `phonon`, no Piper fallback) and mounts `hf-cache`; see "Hugging Face Token /
 Phonon" for the token and offline handling.
 
 ### 4. Test
@@ -334,7 +357,7 @@ simulate_files/
 ├── piper-models/                  # Piper voice models (download manually)
 │   ├── de_DE-thorsten-high.onnx
 │   └── de_DE-thorsten-high.onnx.json
-├── whisper-models/                # Whisper STT models (downloaded on first use)
+├── whisper-models/                # STT models: Parakeet (sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/), Whisper (downloaded on first use)
 ├── hf-cache/                      # Hugging Face cache for Phonon (kube play, compose, start_*.sh)
 └── recordings_callee/             # WAVs/reports of the live-transcribe client
 ```

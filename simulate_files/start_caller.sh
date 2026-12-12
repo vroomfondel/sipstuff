@@ -54,6 +54,27 @@ if "$USE_OPENVINO"; then
   sipstuff_image="${sipstuff_image/noopenvino/openvino}"
 fi
 
+if "$USE_CUDA" || "$USE_OPENVINO"; then
+  STT_BACKEND="${STT_BACKEND:-faster-whisper}"
+else
+  STT_BACKEND="${STT_BACKEND:-parakeet}"
+fi
+case "$STT_BACKEND" in
+  parakeet)
+    if "$USE_CUDA" || "$USE_OPENVINO"; then
+      echo "FEHLER: STT_BACKEND=parakeet läuft nur auf CPU, nicht mit --cuda/--openvino (STT_BACKEND=faster-whisper setzen)" >&2
+      exit 1
+    fi
+    STT_DEVICE_FLAGS=(--stt-backend parakeet)
+    ;;
+  faster-whisper)
+    ;;
+  *)
+    echo "FEHLER: STT_BACKEND muss parakeet oder faster-whisper sein: ${STT_BACKEND}" >&2
+    exit 1
+    ;;
+esac
+
 data_dir="${SCRIPT_DIR}/../sipstuff_data.local"
 
 if ! [ -d "${data_dir}" ] ; then
@@ -84,6 +105,7 @@ podman run --network=host -it --rm \
   -v "${data_dir}:/data" \
   "${sipstuff_image}" \
   python3 -m sipstuff.cli call \
+  "${STT_DEVICE_FLAGS[@]}" \
   --stt-data-dir /data/whisper-models \
   --tts-data-dir /data/piper-models \
   --tts-engine "${TTS_ENGINE}" \

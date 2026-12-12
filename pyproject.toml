@@ -66,6 +66,9 @@ zeroconf = [
 openvino = [
     'optimum-intel[openvino]',
 ]
+parakeet = [
+    'sherpa-onnx',
+]
 training = [
     'pynput',
     'PySide6',
@@ -125,6 +128,10 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = "faster_whisper"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "sherpa_onnx"
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

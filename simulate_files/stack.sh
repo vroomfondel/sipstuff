@@ -30,6 +30,9 @@ INIT_NAME="${POD_NAME}-phonon-model-fetch"
 PIPER_MODEL_DIR="${SCRIPT_DIR}/../sipstuff_data.local/piper-models"
 PIPER_MODEL_NAME="de_DE-thorsten-high.onnx"
 
+# Parakeet STT (für Pre-Flight-Check)
+STT_MODEL_DIR="${SCRIPT_DIR}/../sipstuff_data.local/whisper-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+
 HF_CACHE_DIR="${SCRIPT_DIR}/../sipstuff_data.local/hf-cache"
 HF_TOKEN_FILE="${PROJECT_ROOT}/.hf-token.local"
 HF_SECRET_NAME="hf-token"
@@ -48,6 +51,17 @@ require_model() {
         echo "    https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high/de_DE-thorsten-high.onnx"
         echo "  wget -P ${PIPER_MODEL_DIR}/ \\"
         echo "    https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high/de_DE-thorsten-high.onnx.json"
+        exit 1
+    fi
+}
+
+require_stt_model() {
+    if [[ ! -f "${STT_MODEL_DIR}/encoder.int8.onnx" ]]; then
+        echo "FEHLER: Parakeet-STT-Modell nicht gefunden: ${STT_MODEL_DIR}"
+        echo ""
+        echo "Einmalig herunterladen (~640 MB, Mount ist im Pod read-only):"
+        echo "  mkdir -p ${SCRIPT_DIR}/../sipstuff_data.local/whisper-models"
+        echo "  ./start_callee.sh   # lädt beim ersten Start, danach Ctrl+C"
         exit 1
     fi
 }
@@ -97,6 +111,7 @@ wait_for_asterisk() {
 
 cmd_start() {
     require_model
+    require_stt_model
     prepare_hf
 
     echo "=== Starte PJSIP Stack via kube play ==="
