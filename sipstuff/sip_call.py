@@ -5,6 +5,7 @@ connection, media readiness, or disconnection.
 """
 
 import threading
+import time
 from typing import TYPE_CHECKING, Any
 
 import pjsua2 as pj
@@ -107,6 +108,17 @@ class SipCall(pj.Call):  # type: ignore[misc]
             self._disconnect_reason = ci.lastReason
             self.disconnected_event.set()
             self.connected_event.set()  # unblock waiters
+
+    def wait_inactive(self, timeout: float = 2.0) -> bool:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                if not self.isActive():
+                    return True
+            except Exception:
+                return True
+            time.sleep(0.02)
+        return False
 
 
 class SipCallerCall(SipCall):

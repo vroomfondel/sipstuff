@@ -531,3 +531,7 @@ class SipCaller(SipEndpoint):
                     call.hangup(pj.CallOpParam())
                 except Exception:
                     pass
+                call.disconnected_event.wait(timeout=5)
+            # pjsua frees the call slot only after onCallState(DISCONNECTED) returns
+            if not call.wait_inactive():
+                self._log.warning("Call still active 2s after disconnect")
